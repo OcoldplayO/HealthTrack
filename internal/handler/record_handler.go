@@ -101,6 +101,10 @@ func (h *RecordHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 
 // ExportCSV 导出 Excel / WPS 友好的 CSV 表格 (带 UTF-8 BOM，防止乱码与公式注入)
 func (h *RecordHandler) ExportCSV(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeJSON(w, http.StatusMethodNotAllowed, model.Error(http.StatusMethodNotAllowed, "Method Not Allowed"))
+		return
+	}
 	userID := int64(1)
 	today, hasClientTZ := resolveClientToday(r)
 	if !hasClientTZ {
@@ -230,6 +234,9 @@ func (h *RecordHandler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	// 显式带上 Content-Length，前端才能显示文件大小、下载管理器也能显示进度。
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
 	_, _ = w.Write(data)
 }
 

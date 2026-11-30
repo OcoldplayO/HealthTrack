@@ -75,7 +75,11 @@ func FormatLunchSummary(l *model.LunchDetail) string {
 		}
 	}
 	if l.ProteinG > 0 {
-		parts = append(parts, fmt.Sprintf("约%dg蛋白", l.ProteinG))
+		if l.ProteinG < 15 {
+			parts = append(parts, "<15g蛋白")
+		} else {
+			parts = append(parts, fmt.Sprintf("约%dg蛋白", l.ProteinG))
+		}
 	}
 	if label, ok := lunchStapleLabels[l.Staple]; ok {
 		parts = append(parts, label)

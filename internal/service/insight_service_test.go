@@ -99,3 +99,25 @@ func TestBuildPromptContextHandlesMissingBoundaryWeightsAndExtendedFeatures(t *t
 		}
 	}
 }
+
+func TestFormatLunchSummaryProteinBands(t *testing.T) {
+	cases := []struct {
+		proteinG int
+		want     string
+	}{
+		{10, "鸡胸·<15g蛋白"},
+		{15, "鸡胸·约15g蛋白"},
+		{25, "鸡胸·约25g蛋白"},
+		{35, "鸡胸·约35g蛋白"},
+	}
+	for _, tc := range cases {
+		got := FormatLunchSummary(&model.LunchDetail{
+			Eaten:    "eaten",
+			Protein:  []string{"chicken"},
+			ProteinG: tc.proteinG,
+		})
+		if got != tc.want {
+			t.Fatalf("ProteinG=%d: 期望 %q，实际 %q", tc.proteinG, tc.want, got)
+		}
+	}
+}

@@ -2,6 +2,7 @@
  * 数据管理面板组件 (DataSheetModal)
  * 极简极客风单线抽屉面板，集成导入与导出入口
  */
+import { appConfirm } from '../../utils/dialog.js';
 import {
   downloadFile,
   openExportModal,
@@ -90,7 +91,12 @@ export function renderDataSheetModal(container) {
     closeDataSheet();
     openImportBatchesModal();
   });
-  document.getElementById('btn-dl-template')?.addEventListener('click', () => {
+  document.getElementById('btn-dl-template')?.addEventListener('click', async () => {
+    const ok = await appConfirm(
+      '将下载 CSV 导入模板（HealthTrack_import_template.csv），用于按列填写历史健康数据。',
+      { title: '下载导入模板？', confirmText: '确认下载', danger: false }
+    );
+    if (!ok) return;
     closeDataSheet();
     downloadFile('/api/v1/import/template', 'HealthTrack_import_template.csv', '模板已下载');
   });

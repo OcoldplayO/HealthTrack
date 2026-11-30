@@ -12,19 +12,34 @@
   .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 }
 
-/* 手机横屏 + 「60天详情」视图：临时解除手机框宽高限制 */
+/* 手机横屏 + 「逐日详情 / 周期趋势」视图：临时解除手机框宽高限制 */
 #app-frame.frame-wide { max-width: none; height: 100vh; margin-top: 0; margin-bottom: 0; border-radius: 0; border: none; }
-#app-frame.frame-wide #td-topbar { display: flex; flex-direction: row; align-items: center; }
-#app-frame.frame-wide #td-topbar > * + * { margin-top: 0; }
-#app-frame.frame-wide #td-header { justify-content: flex-start; }
-#app-frame.frame-wide #td-header-spacer { display: none; }
-#app-frame.frame-wide #td-tabs { flex: 1; margin-left: 12px; }
-#app-frame.frame-wide #td-tabs > button { padding-top: 6px; padding-bottom: 6px; }
-#app-frame.frame-wide #td-card { padding: 8px; }
-#app-frame.frame-wide #td-card > * + * { margin-top: 8px; }
-#app-frame.frame-wide #td-metric-head { display: none; }
-#app-frame.frame-wide #td-detail { display: none; }
-#app-frame.frame-wide #td-legend-card { display: none; }
+#app-frame.frame-wide #td-topbar,
+#app-frame.frame-wide #trend-topbar { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+#app-frame.frame-wide #td-topbar > * + *,
+#app-frame.frame-wide #trend-topbar > * + * { margin-top: 0; }
+#app-frame.frame-wide #td-header,
+#app-frame.frame-wide #trend-header { justify-content: flex-start; shrink: 0; }
+#app-frame.frame-wide #td-header-spacer,
+#app-frame.frame-wide #trend-header-spacer { display: none; }
+#app-frame.frame-wide #td-range-tabs,
+#app-frame.frame-wide #trend-range-tabs { shrink: 0; width: auto; }
+#app-frame.frame-wide #td-range-tabs > button,
+#app-frame.frame-wide #trend-range-tabs > button { padding: 6px 8px; }
+#app-frame.frame-wide #td-tabs,
+#app-frame.frame-wide #trend-tabs { flex: 1; }
+#app-frame.frame-wide #td-tabs > button,
+#app-frame.frame-wide #trend-tabs > button { padding-top: 6px; padding-bottom: 6px; }
+#app-frame.frame-wide #td-card,
+#app-frame.frame-wide #trend-card { padding: 8px; }
+#app-frame.frame-wide #td-card > * + *,
+#app-frame.frame-wide #trend-card > * + * { margin-top: 8px; }
+#app-frame.frame-wide #td-metric-head,
+#app-frame.frame-wide #trend-metric-head { display: none; }
+#app-frame.frame-wide #td-detail,
+#app-frame.frame-wide #trend-detail { display: none; }
+#app-frame.frame-wide #td-legend-card,
+#app-frame.frame-wide #trend-legend-card { display: none; }
 
 .fade-in { animation: fadeIn 0.25s ease-out forwards; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
@@ -598,23 +613,23 @@ input[type="time"] {
   accent-color: #171717;
 }
 
-input[type="date"] {
+input[type="date"],
+input[type="time"] {
   cursor: pointer;
 }
 
 /* ── 指标卡底部“较昨日”行 ──
-   三列布局下单卡内容宽仅 78px，`↑ 较昨日 +0.6` + `晨测` 正好在临界值附近，
-   字体度量略有差异就会折行。这里禁止折行，并把右侧状态小字压到 8px 且不参与收缩。 */
+   三列布局下单卡内容宽仅 ~90px，禁止折行，右侧状态小字压到 8px 且不参与收缩。 */
 #diff-weight-am,
 #diff-weight-pm,
 #diff-waist,
 #diff-sleep {
   white-space: nowrap;
+  min-width: 0;
 }
 #diff-weight-am > span:last-child,
 #diff-weight-pm > span:last-child,
-#diff-waist > span:last-child,
-#diff-sleep > span:last-child {
+#diff-waist > span:last-child {
   font-size: 8px;
   flex-shrink: 0;
 }

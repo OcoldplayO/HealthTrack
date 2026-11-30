@@ -13,6 +13,7 @@ import { renderBottomNav } from './components/BottomNav.js';
 import { renderSettingsModal, closeSettings } from './components/modals/SettingsModal.js';
 import { renderDataSheetModal, closeDataSheet } from './components/modals/DataSheetModal.js';
 import { initDatePickerModal, closeDatePicker } from './components/modals/DatePickerModal.js';
+import { initTimePickerModal, closeTimePicker } from './components/modals/TimePickerModal.js';
 import {
   renderOtherModals,
   closeExport,
@@ -62,9 +63,9 @@ export function switchTab(tab) {
     saveBar.classList.toggle('hidden', tab !== 'log');
   }
 
-  // 离开「60天详情」时收回手机框的放宽态
+  // 离开「逐日详情 / 周期趋势」时收回手机框的放宽态
   const frame = document.getElementById('app-frame');
-  if (frame && tab !== 'trend-detail') {
+  if (frame && tab !== 'trend-detail' && tab !== 'trend') {
     frame.classList.remove('frame-wide');
   }
 
@@ -87,6 +88,10 @@ function isVisibleModal(id) {
 export function handleNativeBack() {
   if (isVisibleModal('ht-date-picker-modal')) {
     closeDatePicker();
+    return true;
+  }
+  if (isVisibleModal('ht-time-picker-modal')) {
+    closeTimePicker();
     return true;
   }
   if (isVisibleModal('ev-photo-viewer')) {
@@ -159,6 +164,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initInsightView(main);
   initEveningView(main);
   initDatePickerModal(document.body);
+  initTimePickerModal(document.body);
 
   // 3. 初始展示「记一笔」
   switchTab('log');

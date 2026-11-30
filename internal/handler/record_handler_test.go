@@ -145,3 +145,121 @@ func TestExportCSVIncludesExtendedColumnsAndSanitizesFormulas(t *testing.T) {
 		t.Fatalf("导出的 CSV 应可被预检导回: %+v", preview)
 	}
 }
+
+func TestExportCSVHeadReturnsContentLengthWithoutBody(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := repository.InitDB(filepath.Join(dir, "health.db"), filepath.Join(dir, "backup"))
+	if err != nil {
+		t.Fatalf("初始化测试数据库失败: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	recordRepo := repository.NewRecordRepository(mgr.DB)
+	eveningRepo := repository.NewEveningRepository(mgr.DB)
+	recordService := service.NewRecordService(recordRepo, config.NewRuntimeStore(&config.Config{}, ""))
+	h := NewRecordHandler(recordService, eveningRepo)
+
+	req := httptest.NewRequest(http.MethodHead, "/api/v1/export?tz_offset=480", nil)
+	rec := httptest.NewRecorder()
+	h.ExportCSV(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HEAD 导出应返回 200，实际 %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Length") == "" || rec.Header().Get("Content-Length") == "0" {
+		t.Fatalf("HEAD 导出应返回非零 Content-Length，实际 %q", rec.Header().Get("Content-Length"))
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("HEAD 响应体应为空，实际 %d 字节", rec.Body.Len())
+	}
+}
+
+func TestExportJSONRoundtripPreservesExtendedFields(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := repository.InitDB(filepath.Join(dir, "health.db"), filepath.Join(dir, "backup"))
+	if err != nil {
+		t.Fatalf("初始化测试数据库失败: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	recordRepo := repository.NewRecordRepository(mgr.DB)
+	eveningRepo := repository.NewEveningRepository(mgr.DB)
+
+	weight := 72.1
+	steps := 8800
+	light := true
+	if _, err := recordRepo.SaveOrMerge(1, &model.SaveRecordDTO{
+		RecordDate:   "2026-11-21",
+		WeightAM:     &weight,
+		Steps:        &steps,
+		MorningLight: &light,
+		Lunch: &model.LunchDetail{
+			Eaten:    "eaten",
+			Protein:  []string{"egg"},
+			ProteinG: 10,
+			Staple:   "grains",
+			CarbG:    "lt20",
+			Cooking:  "steam",
+		},
+	}, "GREEN", ""); err != nil {
+		t.Fatalf("预置记录失败: %v", err)
+	}
+	// 仅包含步数/晨光的记录也应能在回灌时被识别为非空行
+	stepsOnly := 6400
+	lightFalse := false
+	if _, err := recordRepo.SaveOrMerge(1, &model.SaveRecordDTO{
+		RecordDate:   "2026-11-22",
+		Steps:        &stepsOnly,
+		MorningLight: &lightFalse,
+	}, "GREEN", ""); err != nil {
+		t.Fatalf("预置仅扩展字段记录失败: %v", err)
+	}
+
+	recordService := service.NewRecordService(recordRepo, config.NewRuntimeStore(&config.Config{}, ""))
+	h := NewRecordHandler(recordService, eveningRepo)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/export/json", nil)
+	rec := httptest.NewRecorder()
+	h.ExportJSON(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("JSON 导出失败: %d", rec.Code)
+	}
+
+	h2, targetRepo, _ := newTestImportHandler(t)
+	preview := previewFile(t, h2, "backup.json", rec.Body.String())
+	if preview.Fatal != "" || preview.TotalRows != 2 || preview.Errors != 0 || !preview.CanConfirm {
+		t.Fatalf("JSON 回灌预检失败: %+v", preview)
+	}
+
+	confirmBody, _ := json.Marshal(map[string]any{
+		"token":         preview.Token,
+		"conflict_mode": "merge",
+		"skip_errors":   false,
+	})
+	confirmReq := httptest.NewRequest(http.MethodPost, "/api/v1/import/confirm", bytes.NewReader(confirmBody))
+	confirmReq.Header.Set("Content-Type", "application/json")
+	confirmRec := httptest.NewRecorder()
+	h2.Confirm(confirmRec, confirmReq)
+	if confirmRec.Code != http.StatusOK {
+		t.Fatalf("JSON 回灌确认失败: %d %s", confirmRec.Code, confirmRec.Body.String())
+	}
+
+	restored1, err := targetRepo.GetByDate(1, "2026-11-21")
+	if err != nil || restored1 == nil {
+		t.Fatalf("回灌后未查到 2026-11-21 记录: %v", err)
+	}
+	if restored1.MorningLight == nil || !*restored1.MorningLight {
+		t.Fatalf("回灌后丢失 MorningLight: %+v", restored1.MorningLight)
+	}
+	if restored1.Steps == nil || *restored1.Steps != 8800 {
+		t.Fatalf("回灌后丢失 Steps: %+v", restored1.Steps)
+	}
+	if restored1.Lunch == nil || restored1.Lunch.ProteinG != 10 || restored1.Lunch.Staple != "grains" {
+		t.Fatalf("回灌后丢失 Lunch: %+v", restored1.Lunch)
+	}
+
+	restored2, err := targetRepo.GetByDate(1, "2026-11-22")
+	if err != nil || restored2 == nil || restored2.Steps == nil || *restored2.Steps != 6400 {
+		t.Fatalf("仅包含步数/晨光的记录回灌失败: %+v err=%v", restored2, err)
+	}
+}

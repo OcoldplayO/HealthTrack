@@ -3,6 +3,7 @@
  */
 import { api } from '../../services/api.js';
 import { showToast } from '../Toast.js';
+import { appConfirm } from '../../utils/dialog.js';
 import { byId, closestEl } from '../../utils/dom.js';
 import { escapeHtml } from '../../utils/format.js';
 import { downloadFile } from './ExportModal.js';
@@ -137,6 +138,12 @@ async function impToggleBatchDetail(id) {
 }
 
 async function impRetryBatch(id) {
+  const ok = await appConfirm(
+    '将使用该批次缓存的原文件重新执行预检，确认无误后需手动点击「确认导入」才会写入数据。',
+    { title: '重试该批次导入？', confirmText: '重新预检', danger: false }
+  );
+  if (!ok) return;
+
   try {
     const json = await api.retryImportBatch(id);
     if (!json || !json.data) {
@@ -152,7 +159,12 @@ async function impRetryBatch(id) {
   }
 }
 
-function downloadFailedRows(id) {
+async function downloadFailedRows(id) {
+  const ok = await appConfirm(
+    `将导出批次 #${id} 中的失败行（HealthTrack_failed_rows_${id}.csv），修正后可重新导入。`,
+    { title: '导出失败行？', confirmText: '确认下载', danger: false }
+  );
+  if (!ok) return;
   closeBatches();
   downloadFile(`/api/v1/import/batches/${id}/failed-rows`, `HealthTrack_failed_rows_${id}.csv`, '失败行已下载，可修正后重新导入');
 }

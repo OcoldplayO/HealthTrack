@@ -543,6 +543,16 @@ function lunchPick(id) {
   return el ? el.getAttribute('data-val') : '';
 }
 
+/**
+ * @param {string | number | null | undefined} val
+ * @returns {string}
+ */
+function formatLunchProteinG(val) {
+  const n = Number(val);
+  if (!val || isNaN(n) || n <= 0) return '';
+  return n < 15 ? '<15g' : `约${n}g`;
+}
+
 function updateLunchSummary() {
   const out = document.getElementById('lunch-summary');
   if (!out) return;
@@ -560,7 +570,7 @@ function updateLunchSummary() {
   const proteinG = lunchPick('lunch-protein-g');
   const parts = [
     proteins.length ? proteins.join('、') : '未选蛋白',
-    proteinG ? `约${proteinG}g` : '',
+    formatLunchProteinG(proteinG),
     LUNCH_TEXT.staple[lunchPick('lunch-staple')] || '',
     LUNCH_TEXT.carb[lunchPick('lunch-carb')] || '',
     LUNCH_TEXT.cook[lunchPick('lunch-cook')] || '',
@@ -574,7 +584,7 @@ function lunchText(d) {
   const proteins = (d.protein || []).map((v) => LUNCH_TEXT.protein[v] || v);
   return [
     proteins.join('、'),
-    d.protein_g ? `约${d.protein_g}g` : '',
+    formatLunchProteinG(d.protein_g),
     LUNCH_TEXT.staple[d.staple] || '',
     LUNCH_TEXT.carb[d.carb_g] || '',
     LUNCH_TEXT.cook[d.cooking] || '',
@@ -657,7 +667,7 @@ function autoResizeJournal() {
   const journalEl = document.getElementById('input-journal');
   if (!journalEl) return;
   journalEl.style.height = 'auto';
-  const newH = Math.min(Math.max(journalEl.scrollHeight, 68), 240);
+  const newH = Math.min(Math.max(journalEl.scrollHeight, 52), 240);
   journalEl.style.height = `${newH}px`;
 }
 
@@ -821,14 +831,14 @@ function updateDiffDisplay() {
     if (!isNaN(amVal) && yesterdayRecord && yesterdayRecord.weight_am !== null && yesterdayRecord.weight_am !== undefined) {
       const diff = Math.round((amVal - yesterdayRecord.weight_am) * 10) / 10;
       if (diff < 0) {
-        diffAmEl.innerHTML = `<span class="text-emerald-600 font-bold">↓ 较昨日 ${diff.toFixed(1)}</span><span class="text-slate-300">晨测</span>`;
+        diffAmEl.innerHTML = `<span class="text-emerald-600 font-bold">↓ ${diff.toFixed(1)}</span><span class="text-slate-300">晨测</span>`;
       } else if (diff > 0) {
-        diffAmEl.innerHTML = `<span class="text-rose-500 font-bold">↑ 较昨日 +${diff.toFixed(1)}</span><span class="text-slate-300">晨测</span>`;
+        diffAmEl.innerHTML = `<span class="text-rose-500 font-bold">↑ +${diff.toFixed(1)}</span><span class="text-slate-300">晨测</span>`;
       } else {
-        diffAmEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">较昨日 持平</span><span class="text-neutral-300 font-mono">晨测</span>`;
+        diffAmEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">持平</span><span class="text-neutral-300 font-mono">晨测</span>`;
       }
     } else {
-      diffAmEl.innerHTML = `<span>较昨日 --</span><span class="text-slate-300">晨测</span>`;
+      diffAmEl.innerHTML = `<span>昨 --</span><span class="text-slate-300">晨测</span>`;
     }
   }
 
@@ -840,17 +850,17 @@ function updateDiffDisplay() {
       if (yesterdayRecord && yesterdayRecord.weight_pm !== null && yesterdayRecord.weight_pm !== undefined) {
         const diff = Math.round((pmVal - yesterdayRecord.weight_pm) * 10) / 10;
         if (diff < 0) {
-          diffPmEl.innerHTML = `<span class="text-emerald-600 font-bold">↓ 较昨日 ${diff.toFixed(1)}</span><span class="text-slate-300">晚测</span>`;
+          diffPmEl.innerHTML = `<span class="text-emerald-600 font-bold">↓ ${diff.toFixed(1)}</span><span class="text-slate-300">晚测</span>`;
         } else if (diff > 0) {
-          diffPmEl.innerHTML = `<span class="text-rose-500 font-bold">↑ 较昨日 +${diff.toFixed(1)}</span><span class="text-slate-300">晚测</span>`;
+          diffPmEl.innerHTML = `<span class="text-rose-500 font-bold">↑ +${diff.toFixed(1)}</span><span class="text-slate-300">晚测</span>`;
         } else {
-          diffPmEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">较昨日 持平</span><span class="text-neutral-300 font-mono">晚测</span>`;
+          diffPmEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">持平</span><span class="text-neutral-300 font-mono">晚测</span>`;
         }
       } else {
-        diffPmEl.innerHTML = `<span>今晚已记录</span><span class="text-slate-300">晚测</span>`;
+        diffPmEl.innerHTML = `<span>已记</span><span class="text-slate-300">晚测</span>`;
       }
     } else {
-      diffPmEl.innerHTML = `<span>等待今晚称重</span><span class="text-slate-300">--:--</span>`;
+      diffPmEl.innerHTML = `<span>待称</span><span class="text-slate-300">--:--</span>`;
     }
   }
 
@@ -861,14 +871,14 @@ function updateDiffDisplay() {
     if (!isNaN(waistVal) && yesterdayRecord && yesterdayRecord.waist_size !== null && yesterdayRecord.waist_size !== undefined) {
       const diff = Math.round((waistVal - yesterdayRecord.waist_size) * 10) / 10;
       if (diff < 0) {
-        diffWaistEl.innerHTML = `<span class="text-indigo-600 font-bold">较昨日 ${diff.toFixed(1)}</span><span class="text-slate-300">紧实</span>`;
+        diffWaistEl.innerHTML = `<span class="text-indigo-600 font-bold">↓ ${diff.toFixed(1)}</span><span class="text-slate-300">紧实</span>`;
       } else if (diff > 0) {
-        diffWaistEl.innerHTML = `<span class="text-amber-600 font-bold">较昨日 +${diff.toFixed(1)}</span><span class="text-slate-300">略增</span>`;
+        diffWaistEl.innerHTML = `<span class="text-amber-600 font-bold">↑ +${diff.toFixed(1)}</span><span class="text-slate-300">略增</span>`;
       } else {
-        diffWaistEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">较昨日 持平</span><span class="text-neutral-300 font-mono">稳定</span>`;
+        diffWaistEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">持平</span><span class="text-neutral-300 font-mono">稳定</span>`;
       }
     } else {
-      diffWaistEl.innerHTML = `<span>平稳区间</span><span class="text-slate-300">标准</span>`;
+      diffWaistEl.innerHTML = `<span>平稳</span><span class="text-slate-300">标准</span>`;
     }
   }
 
@@ -879,14 +889,14 @@ function updateDiffDisplay() {
     if (!isNaN(sleepVal) && yesterdayRecord && yesterdayRecord.sleep_hours !== null && yesterdayRecord.sleep_hours !== undefined) {
       const diff = Math.round((sleepVal - yesterdayRecord.sleep_hours) * 10) / 10;
       if (diff < 0) {
-        diffSleepEl.innerHTML = `<span class="text-amber-600 font-bold">较前日 ${diff.toFixed(1)}h</span><span class="text-slate-300">偏短</span>`;
+        diffSleepEl.innerHTML = `<span class="text-amber-600 font-bold">较前 ${diff.toFixed(1)}h · 偏短</span>`;
       } else if (diff > 0) {
-        diffSleepEl.innerHTML = `<span class="text-emerald-600 font-bold">较前日 +${diff.toFixed(1)}h</span><span class="text-slate-300">充足</span>`;
+        diffSleepEl.innerHTML = `<span class="text-emerald-600 font-bold">较前 +${diff.toFixed(1)}h · 充足</span>`;
       } else {
-        diffSleepEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">较前日 持平</span><span class="text-neutral-300 font-mono">规律</span>`;
+        diffSleepEl.innerHTML = `<span class="text-neutral-800 font-mono font-semibold">较前 持平 · 规律</span>`;
       }
     } else {
-      diffSleepEl.innerHTML = `<span>较昨日 --</span><span class="text-slate-300">节律</span>`;
+      diffSleepEl.innerHTML = `<span>较昨 -- · 节律</span>`;
     }
   }
 }

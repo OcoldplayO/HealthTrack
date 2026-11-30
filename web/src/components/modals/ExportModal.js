@@ -12,6 +12,9 @@ let exportType = 'excel';
 /** @type {number | null} */
 let pendingExportSize = 0;
 let exportBound = false;
+let exportBusy = false;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let exportBusyTimer = null;
 
 export function initExportModal() {
   if (exportBound) return;
@@ -111,6 +114,12 @@ function exportCurrent() {
   return startExport();
 }
 
+function rangeLabel(range) {
+  if (range === '7') return '最近 7 天';
+  if (range === '30') return '最近 30 天';
+  return '全部记录';
+}
+
 function buildExportFilename(range) {
   const key = range === '7' ? '7d' : range === '30' ? '30d' : 'all';
   const d = new Date();
@@ -130,6 +139,14 @@ function triggerBrowserBlobDownload(blob, filename) {
 }
 
 async function startExport() {
+  if (exportBusy) return;
+  const filename = buildExportFilename(exportRange);
+  const ok = await appConfirm(
+    `将导出「${rangeLabel(exportRange)}」的健康记录为 CSV 表格（${filename}），可用 Excel / WPS 打开。`,
+    { title: '确认导出 Excel 表格？', confirmText: '确认导出', danger: false }
+  );
+  if (!ok) return;
+
   const tzOffset = -new Date().getTimezoneOffset();
   const qs = new URLSearchParams({ tz_offset: String(tzOffset) });
   if (exportRange !== 'all') qs.set('range', exportRange);
@@ -145,7 +162,6 @@ async function startExport() {
   setExportBusy(true);
   try {
     const blob = await api.fetchBlob(url);
-    const filename = buildExportFilename(exportRange);
     triggerBrowserBlobDownload(blob, filename);
     showExportResult(true, { filename, size: blob.size, location: '浏览器默认下载目录' });
     showToast('导出成功', true);
@@ -165,9 +181,10 @@ function buildBackupFilename() {
 }
 
 async function startJSONExport() {
+  if (exportBusy) return;
   const ok = await appConfirm(
     '将导出全部健康记录与睡前小结为一个 JSON 文件（不含小结照片与 AI 洞察），不受时间范围限制。导出后可原样回灌到本应用。',
-    { title: '导出完整备份？', confirmText: '开始导出', danger: false }
+    { title: '导出完整备份？', confirmText: '确认导出', danger: false }
   );
   if (!ok) return;
 
@@ -204,6 +221,14 @@ function buildArchiveFilename(range) {
 }
 
 async function startArchiveExport() {
+  if (exportBusy) return;
+  const filename = buildArchiveFilename(exportRange);
+  const ok = await appConfirm(
+    `将打包导出「${rangeLabel(exportRange)}」的睡前小结表格与难忘图片（${filename}）。`,
+    { title: '确认导出图文归档？', confirmText: '确认导出', danger: false }
+  );
+  if (!ok) return;
+
   const tzOffset = -new Date().getTimezoneOffset();
   const qs = new URLSearchParams({ tz_offset: String(tzOffset) });
   if (exportRange !== 'all') qs.set('range', exportRange);
@@ -219,7 +244,6 @@ async function startArchiveExport() {
   setExportBusy(true);
   try {
     const blob = await api.fetchBlob(url);
-    const filename = buildArchiveFilename(exportRange);
     triggerBrowserBlobDownload(blob, filename);
     showExportResult(true, { filename, size: blob.size, location: '浏览器默认下载目录' });
     showToast('导出成功', true);
@@ -233,6 +257,16 @@ async function startArchiveExport() {
 }
 
 function setExportBusy(busy) {
+  exportBusy = busy;
+  if (exportBusyTimer) {
+    clearTimeout(exportBusyTimer);
+    exportBusyTimer = null;
+  }
+  if (busy && window.HealthTrack) {
+    exportBusyTimer = setTimeout(() => {
+      setExportBusy(false);
+    }, 15000);
+  }
   const btnID = exportType === 'json'
     ? 'export-json-btn'
     : exportType === 'archive' ? 'export-archive-btn' : 'export-start-btn';

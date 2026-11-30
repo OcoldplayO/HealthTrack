@@ -86,7 +86,7 @@ type ConcertaDetail struct {
 type LunchDetail struct {
 	Eaten    string   `json:"eaten"`     // eaten / skipped
 	Protein  []string `json:"protein"`   // 蛋白来源多选：chicken/egg/fish/beef/soy/yogurt/other
-	ProteinG int      `json:"protein_g"` // 蛋白量档位 (克)：15 / 25 / 35
+	ProteinG int      `json:"protein_g"` // 蛋白量档位 (克)：10 (<15g) / 15 / 25 / 35
 	Staple   string   `json:"staple"`    // rice/noodle/grains/potato/none
 	CarbG    string   `json:"carb_g"`    // <20 / 20_35 / 35_50 / >50
 	Cooking  string   `json:"cooking"`   // steam/stir_fry/fry/raw/takeout

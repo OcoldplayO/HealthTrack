@@ -116,13 +116,22 @@ func buildJSONRow(rec *model.HealthRecord, index int) ParsedRow {
 		row.HasActivityTags = true
 	}
 
-	// 结构化扩展字段随 JSON 备份原样恢复；CSV / 备忘录不含这些字段。
+	// 结构化扩展字段与晨光/步数/午餐随 JSON 备份原样恢复；CSV / 备忘录不含这些字段。
 	row.DTO.Exercise = rec.Exercise
 	if row.DTO.Exercise != nil {
 		row.DTO.Exercise.SyncLegacyType()
 	}
 	row.DTO.ColdShower = rec.ColdShower
 	row.DTO.Concerta = rec.Concerta
+	row.DTO.MorningLight = rec.MorningLight
+	if rec.Steps != nil {
+		if *rec.Steps < 0 || *rec.Steps > 30000 {
+			b.addWarning("steps", fmt.Sprintf("步数 %d 超出合理范围 0~30000，已放行，请自行核对", *rec.Steps))
+		}
+		v := *rec.Steps
+		row.DTO.Steps = &v
+	}
+	row.DTO.Lunch = rec.Lunch
 
 	if row.DTO.SleepStartTime != nil && row.DTO.SleepEndTime != nil && row.DTO.SleepHours == nil {
 		if hours, ok := sleepHoursBetween(*row.DTO.SleepStartTime, *row.DTO.SleepEndTime); ok {
@@ -132,9 +141,11 @@ func buildJSONRow(rec *model.HealthRecord, index int) ParsedRow {
 		}
 	}
 
+	hasExt := row.DTO.Exercise != nil || row.DTO.ColdShower != nil || row.DTO.Concerta != nil ||
+		row.DTO.MorningLight != nil || row.DTO.Steps != nil || row.DTO.Lunch != nil
 	if row.DTO.WeightAM == nil && row.DTO.WeightPM == nil && row.DTO.WaistSize == nil &&
 		row.DTO.SleepHours == nil && row.DTO.SleepStartTime == nil && row.DTO.SleepEndTime == nil &&
-		row.DTO.JournalText == nil && !row.HasActivityTags && len(row.ClearFields) == 0 {
+		row.DTO.JournalText == nil && !row.HasActivityTags && !hasExt && len(row.ClearFields) == 0 {
 		b.addError("_row", "整行无有效字段，已跳过")
 	}
 
