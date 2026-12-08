@@ -16,6 +16,10 @@ function cleanAssetsPlugin() {
 export default defineConfig({
   root: 'web/src',
   base: './', // 确保生成相对路径，完美适配 Android WebView 和本地嵌入
+  esbuild: {
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+  },
   css: {
     postcss: __dirname,
   },

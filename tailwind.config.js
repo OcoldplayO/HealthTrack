@@ -2,7 +2,7 @@ const path = require('path');
 
 module.exports = {
   content: [
-    path.resolve(__dirname, 'web/src/**/*.{html,js}').replace(/\\/g, '/'),
+    path.resolve(__dirname, 'web/src/**/*.{html,js,jsx}').replace(/\\/g, '/'),
   ],
   theme: {
     extend: {

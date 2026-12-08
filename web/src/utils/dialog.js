@@ -26,10 +26,10 @@ export function appConfirm(message, options) {
     okBtn.innerText = opts.confirmText || '确定';
     if (opts.danger === false) {
       okBtn.className =
-        'flex-1 py-2.5 rounded-xl bg-neutral-900 text-white font-mono font-semibold text-sm hover:bg-neutral-800 transition-colors';
+        'flex-1 py-2.5 rounded-xl bg-[#2F639D] text-white font-mono font-semibold text-sm hover:bg-[#244F80] transition-colors';
     } else {
       okBtn.className =
-        'flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-mono font-semibold text-sm hover:bg-rose-700 transition-colors';
+        'flex-1 py-2.5 rounded-xl bg-[#C23B4B] text-white font-mono font-semibold text-sm hover:bg-[#A62E3C] transition-colors';
     }
 
     const cleanup = () => {
@@ -96,18 +96,9 @@ export async function appCopyText(text) {
 }
 
 /**
- * 轻量提示条：替代原生 alert()，避免安卓端静默无提示。
+ * 轻量提示条：统一走 showToast，消除双套 Toast 重复。
  */
-let appToastTimer = null;
 export function appToast(message) {
-  const el = document.getElementById('app-toast');
-  if (el) {
-    el.innerText = message || '';
-    el.classList.remove('hidden');
-    if (appToastTimer) clearTimeout(appToastTimer);
-    appToastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
-  } else {
-    showToast(message, true);
-  }
+  showToast(message || '', true);
 }
 
