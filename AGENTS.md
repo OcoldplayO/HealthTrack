@@ -22,6 +22,8 @@
 ## 3. Android WebView 移动端防踩坑约束
 * **图片与媒体必须显式约束尺寸**：严禁使用非标准的 Tailwind 宽度（如 `w-13`）。列表缩略图必须显式约束固定像素与填充模式（如 `style="width:40px;height:40px;min-width:40px;min-height:40px;object-fit:cover;"`），防止破坏卡片高度与滑动删除条。
 * **原生日期输入宽度**：`<input type="date">` 宽度不得小于 138px（`w-[138px]`），防止 Android 内置日历图标遮挡日期最后一位。
+* **窄屏卡片净宽预算（`360px` 视口 → `296px` 净宽）**：移动端常见 CSS 视口为 `360px`，扣除 `#main-content`（`p-4`）与 `.ht-card`（`px-4`）后卡片内部净宽仅约 `296px`。双组复合控件（如双月步进选择器）严禁单行硬挤，优先采用上下双行对称布局或允许折行，避免按钮与文案重叠或顶出右边界。
+* **多列数据表防溢出红线**：`.ht-card` 内的多列 `<table>` 必须使用 `w-full table-fixed` 配合 `<colgroup>` 显式分配列宽百分比，外层包裹 `overflow-x-auto` 兜底；严禁在长副文案/明细单元格上添加 `whitespace-nowrap`，表头优先采用紧凑格式（如 `YYYY-MM`），且标题与元信息栏须配 `gap-2` + `shrink-0` / `truncate`，确保末列与数值不越界、首列不被过度挤压。
 * **缓存失效策略**：Go 服务端 HTML 响应必须带有 `Cache-Control: no-cache, must-revalidate`。
 
 ## 4. 数据安全与覆盖安装红线

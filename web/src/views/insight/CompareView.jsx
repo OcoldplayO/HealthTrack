@@ -181,44 +181,50 @@ export function CompareView({ onBack, onRegisterApi }) {
 
       {/* 两月选择器 */}
       <div class="ht-card space-y-2.5">
-        <div class="flex items-center justify-between">
+        <div class="space-y-2">
           {[
             { key: /** @type {'a'} */ ('a'), label: '对比月 A', ym: monthA, nextDisabled: aNextDisabled },
             { key: /** @type {'b'} */ ('b'), label: '对比月 B', ym: monthB, nextDisabled: bNextDisabled },
           ].map((item, idx) => (
             <>
               {idx === 1 && (
-                <span key="vs" class="px-2 text-[10px] font-mono font-bold text-[#8494A7] shrink-0">VS</span>
-              )}
-              <div key={item.key} class="flex-1 min-w-0 flex items-center justify-center gap-1">
-                <button
-                  type="button"
-                  id={`cmp-${item.key}-prev`}
-                  disabled={stream.streaming}
-                  onClick={() => stepMonth(item.key, -1)}
-                  class={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border border-[#DCE4EE] text-[#4B5B70] hover:border-[#9BBCE0] hover:text-[#2F639D] text-sm font-mono font-bold transition-colors ${
-                    stream.streaming ? 'opacity-40 cursor-not-allowed' : ''
-                  }`}
-                >
-                  ‹
-                </button>
-                <div class="text-center min-w-0 px-1.5">
-                  <p class="text-[9px] font-mono uppercase text-[#8494A7]">{item.label}</p>
-                  <p class="text-xs font-bold font-mono text-[#162032] whitespace-nowrap tabular-nums">
-                    {monthLabel(item.ym)}
-                  </p>
+                <div key="vs" class="flex items-center gap-2">
+                  <div class="flex-1 h-px bg-[#EDF2F7]" />
+                  <span class="text-[9px] font-mono font-bold text-[#8494A7] shrink-0">VS</span>
+                  <div class="flex-1 h-px bg-[#EDF2F7]" />
                 </div>
-                <button
-                  type="button"
-                  id={`cmp-${item.key}-next`}
-                  disabled={item.nextDisabled}
-                  onClick={() => stepMonth(item.key, 1)}
-                  class={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border border-[#DCE4EE] text-[#4B5B70] hover:border-[#9BBCE0] hover:text-[#2F639D] text-sm font-mono font-bold transition-colors ${
-                    item.nextDisabled ? 'opacity-40 cursor-not-allowed' : ''
-                  }`}
-                >
-                  ›
-                </button>
+              )}
+              <div key={item.key} class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-mono font-medium text-[#4B5B70] whitespace-nowrap">
+                  {item.label}
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    id={`cmp-${item.key}-prev`}
+                    disabled={stream.streaming}
+                    onClick={() => stepMonth(item.key, -1)}
+                    class={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border border-[#DCE4EE] text-[#4B5B70] hover:border-[#9BBCE0] hover:text-[#2F639D] text-sm font-mono font-bold transition-colors ${
+                      stream.streaming ? 'opacity-40 cursor-not-allowed' : ''
+                    }`}
+                  >
+                    ‹
+                  </button>
+                  <span class="w-[104px] text-center text-xs font-bold font-mono text-[#162032] whitespace-nowrap tabular-nums">
+                    {monthLabel(item.ym)}
+                  </span>
+                  <button
+                    type="button"
+                    id={`cmp-${item.key}-next`}
+                    disabled={item.nextDisabled}
+                    onClick={() => stepMonth(item.key, 1)}
+                    class={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border border-[#DCE4EE] text-[#4B5B70] hover:border-[#9BBCE0] hover:text-[#2F639D] text-sm font-mono font-bold transition-colors ${
+                      item.nextDisabled ? 'opacity-40 cursor-not-allowed' : ''
+                    }`}
+                  >
+                    ›
+                  </button>
+                </div>
               </div>
             </>
           ))}
@@ -257,49 +263,57 @@ export function CompareView({ onBack, onRegisterApi }) {
 
       {/* 指标对比快照表 */}
       <div class="ht-card space-y-2.5">
-        <div class="flex items-center justify-between pb-2 border-b border-[#EDF2F7]">
-          <span class="text-xs font-bold text-[#162032] font-mono">指标对比快照</span>
-          <span id="cmp-table-meta" class="text-[10px] font-mono text-[#8494A7]">{tableMeta}</span>
+        <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#EDF2F7]">
+          <span class="text-xs font-bold text-[#162032] font-mono shrink-0">指标对比快照</span>
+          <span id="cmp-table-meta" class="text-[10px] font-mono text-[#8494A7] text-right truncate">{tableMeta}</span>
         </div>
-        <table class="w-full text-xs">
-          <thead>
-            <tr class="text-[10px] font-mono text-[#8494A7] border-b border-[#EDF2F7]">
-              <th class="text-left font-medium pb-2 pr-2">指标</th>
-              <th class="text-right font-medium pb-2 pl-2">{monthLabel(monthA)}</th>
-              <th class="text-right font-medium pb-2 pl-2">{monthLabel(monthB)}</th>
-              <th class="text-right font-medium pb-2 pl-2.5">Δ</th>
-            </tr>
-          </thead>
-          <tbody id="compare-table-body" class="font-mono divide-y divide-[#EDF2F7]">
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={4} class="py-6 text-center text-[#8494A7]">暂无数据</td>
+        <div class="w-full overflow-x-auto">
+          <table class="w-full table-fixed text-[11px]">
+            <colgroup>
+              <col class="w-[32%]" />
+              <col class="w-[26%]" />
+              <col class="w-[26%]" />
+              <col class="w-[16%]" />
+            </colgroup>
+            <thead>
+              <tr class="text-[10px] font-mono text-[#8494A7] border-b border-[#EDF2F7]">
+                <th class="text-left font-medium pb-2 pr-1">指标</th>
+                <th class="text-right font-medium pb-2 pl-1 whitespace-nowrap">{monthA || '—'}</th>
+                <th class="text-right font-medium pb-2 pl-1 whitespace-nowrap">{monthB || '—'}</th>
+                <th class="text-right font-medium pb-2 pl-1">Δ</th>
               </tr>
-            ) : (
-              rows.map((row) => {
-                const deltaCls = row.deltaTone === 'good'
-                  ? 'text-[#236B43]'
-                  : (row.deltaTone === 'bad' ? 'text-[#B43446]' : 'text-[#8494A7]');
-                return (
-                  <tr key={row.label}>
-                    <td class="py-2 pr-2 text-[#4B5B70] font-sans align-top">{row.label}</td>
-                    <td class="py-2 pl-2 text-right font-bold text-[#162032] tabular-nums align-top">
-                      {row.aText}
-                      {row.aSub && <span class="block text-[9px] text-[#8494A7] font-normal whitespace-nowrap">{row.aSub}</span>}
-                    </td>
-                    <td class="py-2 pl-2 text-right font-bold text-[#162032] tabular-nums align-top">
-                      {row.bText}
-                      {row.bSub && <span class="block text-[9px] text-[#8494A7] font-normal whitespace-nowrap">{row.bSub}</span>}
-                    </td>
-                    <td class={`py-2 pl-2.5 text-right font-bold whitespace-nowrap tabular-nums align-top ${deltaCls}`}>
-                      {row.deltaText}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody id="compare-table-body" class="font-mono divide-y divide-[#EDF2F7]">
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={4} class="py-6 text-center text-[#8494A7]">暂无数据</td>
+                </tr>
+              ) : (
+                rows.map((row) => {
+                  const deltaCls = row.deltaTone === 'good'
+                    ? 'text-[#236B43]'
+                    : (row.deltaTone === 'bad' ? 'text-[#B43446]' : 'text-[#8494A7]');
+                  return (
+                    <tr key={row.label}>
+                      <td class="py-2 pr-1 text-[#4B5B70] font-sans leading-snug align-top">{row.label}</td>
+                      <td class="py-2 pl-1 text-right font-bold text-[#162032] tabular-nums align-top">
+                        {row.aText}
+                        {row.aSub && <span class="block text-[9px] text-[#8494A7] font-normal leading-tight mt-0.5">{row.aSub}</span>}
+                      </td>
+                      <td class="py-2 pl-1 text-right font-bold text-[#162032] tabular-nums align-top">
+                        {row.bText}
+                        {row.bSub && <span class="block text-[9px] text-[#8494A7] font-normal leading-tight mt-0.5">{row.bSub}</span>}
+                      </td>
+                      <td class={`py-2 pl-1 text-right font-bold whitespace-nowrap tabular-nums align-top ${deltaCls}`}>
+                        {row.deltaText}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* AI 阶段对比综述卡片 */}
