@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>HealthTrack 智能健康追踪</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111111'/%3E%3Cpath d='M12 32h8l2.5-7 3.5 13 4.5-22 5 30 3.5-14h9' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='32' r='2.8' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232F639D'/%3E%3Cpath d='M12 32h8l2.5-7 3.5 13 4.5-22 5 30 3.5-14h9' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='32' r='2.8' fill='%23ffffff'/%3E%3C/svg%3E">
   <!-- Chart.js 本地离线版 -->
   <script src="./vendor/chart-4.5.1.umd.min.js"></script>
-  <script type="module" crossorigin src="./assets/index-BhM4ldzs.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-M3K0jEF6.css">
+  <script type="module" crossorigin src="./assets/index-DOTEcCLJ.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D0_36WL4.css">
 </head>
 <body class="bg-[#E8EEF5] text-[#162032] font-sans antialiased min-h-screen flex flex-col justify-between select-none">
-  <!-- 移动端主框 -->
-  <div id="app-frame" class="max-w-md w-full mx-auto h-screen flex flex-col bg-[#F4F7FA] sm:border sm:border-[#D8E2EE] sm:my-4 sm:rounded-xl sm:h-[840px] overflow-hidden relative">
+  <!-- 移动端主框（桌面端自适应居中高度） -->
+  <div id="app-frame" class="max-w-md md:max-w-[480px] w-full mx-auto h-screen flex flex-col bg-[#F4F7FA] sm:border sm:border-[#D8E2EE] sm:my-4 sm:rounded-xl sm:h-[min(860px,calc(100vh-2rem))] overflow-hidden relative">
     <!-- 主内容挂载区 -->
     <main class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 no-scrollbar bg-[#F4F7FA] relative" id="main-content">
       <!-- 动态视图插槽 -->

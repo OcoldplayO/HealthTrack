@@ -1,6 +1,6 @@
 /**
  * HealthTrack 现代化模块架构总入口 (main.js)
- * 极简极客风、JetBrains Mono、单线美学
+ * 极简淡蓝冷灰单线设计系统 + Preact 全视图驱动
  */
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
@@ -8,19 +8,21 @@ import '@fontsource/jetbrains-mono/latin-600.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import './css/app.css';
 import { initToast } from './components/Toast.js';
-import { renderHeader } from './components/Header.js';
-import { renderBottomNav } from './components/BottomNav.js';
-import { renderSettingsModal, closeSettings } from './components/modals/SettingsModal.js';
-import { renderDataSheetModal, closeDataSheet } from './components/modals/DataSheetModal.js';
-import { initDatePickerModal, closeDatePicker } from './components/modals/DatePickerModal.js';
-import { initTimePickerModal, closeTimePicker } from './components/modals/TimePickerModal.js';
+import { mountHeader } from './components/Header.jsx';
+import { mountBottomNav } from './components/BottomNav.jsx';
 import {
-  renderOtherModals,
+  mountAllModals,
+  closeSettings,
+  closeDataSheet,
   closeExport,
   closeImport,
   closeMemo,
-  closeBatches,
-} from './components/modals/OtherModals.js';
+} from './components/modals/ModalsRoot.jsx';
+import {
+  mountDateTimePickers,
+  closeDatePicker,
+  closeTimePicker,
+} from './ui/DateTimePickers.jsx';
 import { initLogView } from './views/log/log-controller.js';
 import {
   initDashView,
@@ -49,11 +51,7 @@ export function switchTab(tab) {
   allViews.forEach((t) => {
     const el = document.getElementById(`view-${t}`);
     if (el) {
-      if (t === tab) {
-        el.classList.remove('hidden');
-      } else {
-        el.classList.add('hidden');
-      }
+      el.classList.toggle('hidden', t !== tab);
     }
   });
 
@@ -122,10 +120,6 @@ export function handleNativeBack() {
     closeMemo();
     return true;
   }
-  if (isVisibleModal('import-batches-modal')) {
-    closeBatches();
-    return true;
-  }
 
   const tab = store.state.currentTab || 'log';
   if (tab === 'compare') {
@@ -150,21 +144,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const frame = document.getElementById('app-frame');
   const main = document.getElementById('main-content');
 
-  // 1. 初始化 Toast 与全域通用弹窗
+  // 1. 初始化 Toast、外壳栏位与全局弹窗
   initToast();
-  renderHeader(frame);
-  renderBottomNav(frame, (tab) => switchTab(tab));
-  renderSettingsModal(document.body);
-  renderDataSheetModal(document.body);
-  renderOtherModals(document.body);
+  mountHeader(frame);
+  mountBottomNav(frame, (tab) => switchTab(tab));
+  mountAllModals(document.body);
+  mountDateTimePickers(document.body);
 
-  // 2. 初始化 4 大核心视图与全站极简日历拦截弹窗
+  // 2. 初始化 4 大核心视图
   initLogView(main);
   initDashView(main);
   initInsightView(main);
   initEveningView(main);
-  initDatePickerModal(document.body);
-  initTimePickerModal(document.body);
 
   // 3. 初始展示「记一笔」
   switchTab('log');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseHm, formatHm } from './TimePickerModal.js';
+import { parseHm, formatHm } from '../../ui/DateTimePickers.jsx';
 
 describe('TimePickerModal time helpers', () => {
   it('parses valid HH:mm strings and rejects out-of-range or malformed inputs', () => {

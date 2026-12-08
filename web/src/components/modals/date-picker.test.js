@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildMonthGrid } from './DatePickerModal.js';
+import { buildMonthGrid } from '../../ui/DateTimePickers.jsx';
 
 describe('DatePickerModal calendar helpers', () => {
   it('always builds a 42-cell (6x7) grid starting on Sunday', () => {

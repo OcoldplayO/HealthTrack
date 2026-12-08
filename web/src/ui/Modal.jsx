@@ -8,6 +8,8 @@ import { useEffect } from 'preact/hooks';
  *   onClose: () => void,
  *   zClass?: string,
  *   maxWidthClass?: string,
+ *   alignClass?: string,
+ *   sectionClassName?: string,
  *   labelledBy?: string,
  *   children: any,
  * }} props
@@ -18,6 +20,8 @@ export function Modal({
   onClose,
   zClass = 'z-[70]',
   maxWidthClass = 'max-w-[320px]',
+  alignClass = 'p-4 flex items-center justify-center',
+  sectionClassName = '',
   labelledBy,
   children,
 }) {
@@ -33,13 +37,13 @@ export function Modal({
   return (
     <div
       id={id}
-      class={`${open ? '' : 'hidden '}fixed inset-0 ${zClass} bg-[#162032]/35 backdrop-blur-[2px] p-4 flex items-center justify-center`}
+      class={`${open ? '' : 'hidden '}fixed inset-0 ${zClass} bg-[#162032]/35 backdrop-blur-[2px] ${alignClass}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
-        class={`w-full ${maxWidthClass} bg-white rounded-xl border border-[#DCE4EE] shadow-lg overflow-hidden`}
+        class={`w-full ${maxWidthClass} bg-white rounded-xl border border-[#DCE4EE] shadow-lg overflow-hidden ${sectionClassName}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}

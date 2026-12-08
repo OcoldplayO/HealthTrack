@@ -127,12 +127,6 @@ export const api = {
     request('/api/v1/import/preview', { method: 'POST', body: JSON.stringify({ memo, year_base: yearBase }) }),
   confirmImport: (payload) =>
     request('/api/v1/import/confirm', { method: 'POST', body: JSON.stringify(payload) }),
-  getImportBatches: (limit = 20) =>
-    request(`/api/v1/import/batches?limit=${encodeURIComponent(String(limit))}`),
-  getImportBatchDetail: (id) =>
-    request(`/api/v1/import/batches/${encodeURIComponent(String(id))}`),
-  retryImportBatch: (id) =>
-    request(`/api/v1/import/batches/${encodeURIComponent(String(id))}/retry`, { method: 'POST' }),
 
   // ── 二进制下载辅助 ──
   fetchBlob: async (url) => {

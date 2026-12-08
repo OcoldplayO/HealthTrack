@@ -7,6 +7,8 @@
 const permListeners = new Set();
 /** @type {Set<(rawSteps: number) => void>} */
 const stepListeners = new Set();
+/** @type {Set<(result: any) => void>} */
+const exportListeners = new Set();
 let bridgeHooksInstalled = false;
 
 function ensureBridgeHooks() {
@@ -19,6 +21,10 @@ function ensureBridgeHooks() {
 
   window.onNativeStepsUpdated = (rawSteps) => {
     stepListeners.forEach((fn) => fn(rawSteps));
+  };
+
+  window.onExportResult = (result) => {
+    exportListeners.forEach((fn) => fn(result));
   };
 }
 
@@ -75,5 +81,35 @@ export function subscribeNativeSteps(handlers) {
   return () => {
     if (handlers.onPermission) permListeners.delete(handlers.onPermission);
     if (handlers.onSteps) stepListeners.delete(handlers.onSteps);
+  };
+}
+
+/**
+ * 是否运行在具备原生下载能力的 Android WebView 环境中
+ * @returns {boolean}
+ */
+export function hasNativeDownloadBridge() {
+  return typeof window !== 'undefined' && Boolean(window.HealthTrack);
+}
+
+/**
+ * 唤起 Android 原生系统下载目录
+ */
+export function openNativeDownloads() {
+  if (typeof window !== 'undefined') {
+    window.HealthTrack?.openDownloads?.();
+  }
+}
+
+/**
+ * 订阅原生 Android 下载结果回调 (window.onExportResult)
+ * @param {(result: any) => void} handler
+ * @returns {() => void}
+ */
+export function subscribeExportResult(handler) {
+  ensureBridgeHooks();
+  exportListeners.add(handler);
+  return () => {
+    exportListeners.delete(handler);
   };
 }
