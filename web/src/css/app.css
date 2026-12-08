@@ -203,22 +203,8 @@ input[type="time"] { color-scheme: light; accent-color: var(--ht-accent); cursor
 .markdown-body strong { color: var(--ht-ink-1); font-weight: 700; }
 .markdown-body hr { border: 0; border-top: 1px solid #E2E8F0; margin: 0.75rem 0; }
 
-/* ── 未迁移的睡前小结辅助样式（P4 移除） ── */
-@keyframes evRise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@keyframes evPop { 0% { transform: scale(1); } 45% { transform: scale(1.1); } 100% { transform: scale(1); } }
+/* ── 睡前小结时间轴与左滑删除交互 ── */
 @keyframes evSwipeOut { to { opacity: 0; transform: translateX(-26px) scale(.97); } }
-.ev-rise { animation: evRise .28s cubic-bezier(.22,1,.36,1) both; }
-.ev-pop { animation: evPop .22s cubic-bezier(.34,1.56,.64,1); }
-.evo-seq-dot {
-  width: 1.25rem; height: 1.25rem; border-radius: 6px; flex: none;
-  display: flex; align-items: center; justify-content: center;
-  font-size: .65rem; font-weight: 700; font-family: var(--font-mono, monospace);
-  background: var(--ht-surface-2); color: var(--ht-ink-3); border: 1px solid #DCE4EE;
-  transition: all .18s ease;
-}
-.evo-seq-dot.filled { background: var(--ht-accent); color: #FFFFFF; border-color: var(--ht-accent); }
-.evo-collapsible { max-height: 0; overflow: hidden; transition: max-height .34s cubic-bezier(.4,0,.2,1); }
-.evo-collapsible.open { max-height: 1200px; }
 .evo-tl-item { position: relative; padding-left: 1.5rem; }
 .evo-tl-node {
   position: absolute; left: 0; top: 1.15rem; width: 8px; height: 8px; border-radius: 9999px;
@@ -228,9 +214,12 @@ input[type="time"] { color-scheme: light; accent-color: var(--ht-accent); cursor
 .evo-tl-item:last-child .evo-tl-line { display: none; }
 .evo-swipe { position: relative; border-radius: 12px; margin-bottom: .6rem; }
 .evo-swipe-action {
-  position: absolute; inset: 0; border-radius: 12px; overflow: hidden;
-  background: #D94F5C; display: flex; justify-content: flex-end; align-items: stretch;
+  position: absolute; inset: 1px; border-radius: 11px; overflow: hidden;
+  background: #B43446; display: flex; justify-content: flex-end; align-items: stretch;
+  opacity: 0; pointer-events: none; transition: opacity .15s ease;
 }
+.evo-swipe.open .evo-swipe-action,
+.evo-swipe.dragging .evo-swipe-action { opacity: 1; pointer-events: auto; }
 .evo-swipe-del {
   width: 84px; flex: none; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 3px;
@@ -243,13 +232,5 @@ input[type="time"] { color-scheme: light; accent-color: var(--ht-accent); cursor
 .evo-swipe.dragging .evo-swipe-panel { transition: none; }
 .evo-swipe.removing { animation: evSwipeOut .26s cubic-bezier(.4,0,.2,1) forwards; }
 .evo-selectable { -webkit-user-select: text; user-select: text; }
-.evo-copy-btn {
-  display: inline-flex; align-items: center; gap: 3px;
-  font-size: .625rem; font-weight: 600; font-family: var(--font-mono, monospace);
-  color: var(--ht-ink-2); background: var(--ht-surface-2); border: 1px solid #DCE4EE;
-  padding: 2px 7px; border-radius: 6px; transition: all .12s ease;
-}
-.evo-copy-btn:hover { background: var(--ht-accent-soft); color: var(--ht-accent); }
-.evo-copy-btn:active { transform: scale(.95); }
 
 @tailwind utilities;
