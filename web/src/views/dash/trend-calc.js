@@ -398,12 +398,8 @@ export function extractActivityItems(records) {
       const csTemp = (r.cold_shower.water_temp === null || r.cold_shower.water_temp === undefined)
         ? ''
         : ` ${r.cold_shower.water_temp}℃`;
-      let csDur = r.cold_shower.duration;
-      let csDurText = '';
-      if (csDur !== null && csDur !== undefined && csDur > 0) {
-        if (csDur <= 10) csDur = csDur * 60;
-        csDurText = ` · ${csDur}s`;
-      }
+      const csDur = Number(r.cold_shower.duration);
+      const csDurText = Number.isFinite(csDur) && csDur > 0 ? ` · ${csDur}s` : '';
       tags.push({ text: `冷水澡${csTemp}${csDurText}`, tone: 'teal' });
     }
 

@@ -186,11 +186,7 @@ func (h *RecordHandler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 			if rec.ColdShower.WaterTemp != nil {
 				tempStr = fmt.Sprintf("/%.1f℃", *rec.ColdShower.WaterTemp)
 			}
-			dur := rec.ColdShower.Duration
-			if dur > 0 && dur <= 10 {
-				dur *= 60
-			}
-			coldShowerStr = fmt.Sprintf("%s/%ds%s/%s", rec.ColdShower.Timing, dur, tempStr, rec.ColdShower.Feeling)
+			coldShowerStr = fmt.Sprintf("%s/%ds%s/%s", rec.ColdShower.Timing, rec.ColdShower.Duration, tempStr, rec.ColdShower.Feeling)
 		}
 
 		concertaStr := ""

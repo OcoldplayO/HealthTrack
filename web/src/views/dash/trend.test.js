@@ -149,31 +149,31 @@ describe('dashboard series and activity helpers', () => {
     expect(formatWeightDrainage(71.1, 70)).toEqual({ diff: 1.1, note: '偏高' });
   });
 
-  it('extracts reversed activity items with tags, exercise, cold shower normalization, and concerta', () => {
+  it('extracts reversed activity items with tags, exercise, cold shower seconds, and concerta', () => {
     const items = extractActivityItems([
       {
-        record_date: '2026-11-15',
+        record_date: '2026-12-05',
         activity_tags: '["外出聚餐"]',
         exercise: { types: ['strength', 'cardio'] },
-        cold_shower: { enabled: true, water_temp: 16, duration: 2 },
+        cold_shower: { enabled: true, water_temp: 3, duration: 10 },
         concerta: { taken: true, dose: 18 },
-        journal_text: '训练状态不错',
+        journal_text: '冷水挑战 10 秒',
       },
-      { record_date: '2026-11-16' }, // empty day skipped
+      { record_date: '2026-12-06' }, // empty day skipped
       {
-        record_date: '2026-11-17',
+        record_date: '2026-12-07',
         journal_text: '居家恢复',
       },
     ]);
 
     expect(items).toHaveLength(2);
-    expect(items[0].date).toBe('2026-11-17');
-    expect(items[1].date).toBe('2026-11-15');
+    expect(items[0].date).toBe('2026-12-07');
+    expect(items[1].date).toBe('2026-12-05');
     expect(items[1].tags.map((t) => t.text)).toEqual([
       '外出聚餐',
       '无氧',
       '有氧',
-      '冷水澡 16℃ · 120s',
+      '冷水澡 3℃ · 10s',
       '专注达 18mg',
     ]);
   });

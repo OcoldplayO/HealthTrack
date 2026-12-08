@@ -32,20 +32,28 @@ describe('log-model pure helpers', () => {
     expect(calcSleepTag('00:30', '23:00', '00:00')).toBe('RED');
   });
 
-  it('normalizes legacy cold shower timing/duration and multi-select exercise', () => {
+  it('preserves small cold shower seconds without legacy *60 guessing and emits duration_unit', () => {
     const s = recordToLogState(
       {
         exercise: { type: 'strength', intensity: 'failure', duration: 50 },
-        cold_shower: { enabled: true, timing: 'post_workout', duration: 2, feeling: 'refreshed' },
+        cold_shower: { enabled: true, timing: 'post_workout', duration: 10, water_temp: 3, feeling: 'refreshed' },
         concerta: { taken: true, time: '08:15', dose: 36, focus_work: 5 },
       },
-      '2026-12-08'
+      '2026-12-05'
     );
     expect(s.exercise.types).toEqual(['strength']);
     expect(s.coldShower.timing).toBe('18:30');
-    expect(s.coldShower.duration).toBe(120);
+    expect(s.coldShower.duration).toBe(10);
 
     const payload = logStateToPayload(s);
+    expect(payload.cold_shower).toEqual({
+      enabled: true,
+      timing: '18:30',
+      duration: 10,
+      duration_unit: 's',
+      water_temp: 3,
+      feeling: 'refreshed',
+    });
     expect(payload.concerta).toEqual({
       taken: true,
       time: '08:15',

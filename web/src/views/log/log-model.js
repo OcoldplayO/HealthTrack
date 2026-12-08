@@ -172,8 +172,8 @@ export function recordToLogState(rec, dateStr) {
   let csTime = cs.timing || '07:30';
   if (LEGACY_CS_TIMING[csTime]) csTime = LEGACY_CS_TIMING[csTime];
 
-  let csDur = cs.duration !== undefined && cs.duration !== null ? Number(cs.duration) : 60;
-  if (csDur > 0 && csDur <= 10) csDur *= 60;
+  const rawCsDur = cs.duration !== undefined && cs.duration !== null ? Number(cs.duration) : 60;
+  const csDur = Number.isFinite(rawCsDur) && rawCsDur > 0 ? rawCsDur : 60;
 
   return {
     ...base,
@@ -214,7 +214,7 @@ export function recordToLogState(rec, dateStr) {
     coldShower: {
       enabled: !!cs.enabled,
       timing: csTime,
-      duration: csDur || 60,
+      duration: csDur,
       waterTemp: cs.water_temp !== null && cs.water_temp !== undefined ? String(cs.water_temp) : '',
       feeling: cs.feeling || 'refreshed',
     },
@@ -252,7 +252,11 @@ export function logStateToPayload(s) {
     cold_shower: {
       enabled: !!s.coldShower.enabled,
       timing: s.coldShower.timing || '07:30',
-      duration: Number(s.coldShower.duration) || 60,
+      duration: (() => {
+        const d = parseInt(String(s.coldShower.duration), 10);
+        return Number.isFinite(d) && d > 0 ? d : 60;
+      })(),
+      duration_unit: 's',
       water_temp: numOrNull(s.coldShower.waterTemp),
       feeling: s.coldShower.feeling || 'refreshed',
     },

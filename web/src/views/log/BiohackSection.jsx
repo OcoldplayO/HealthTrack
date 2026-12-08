@@ -236,7 +236,11 @@ export function BiohackSection({
                       max="900"
                       step="5"
                       value={coldShower.duration}
-                      onInput={(e) => onColdShowerChange({ ...coldShower, duration: Number(e.currentTarget.value) || 0 })}
+                      onInput={(e) => onColdShowerChange({ ...coldShower, duration: e.currentTarget.value })}
+                      onBlur={(e) => {
+                        const d = parseInt(e.currentTarget.value, 10);
+                        onColdShowerChange({ ...coldShower, duration: Number.isFinite(d) && d > 0 ? d : 60 });
+                      }}
                       class="w-16 border border-[#DCE4EE] bg-[#F4F7FA] focus:bg-white rounded-lg px-2 py-1 text-center font-bold text-[#162032] outline-none focus:border-[#2F639D] transition-colors"
                     />
                     <span class="text-xs text-[#8494A7] font-mono">秒</span>

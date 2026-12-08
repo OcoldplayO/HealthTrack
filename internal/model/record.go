@@ -57,13 +57,68 @@ func (e *ExerciseDetail) SyncLegacyType() {
 	}
 }
 
+// ColdShowerLegacyCutoffDate 为冷水澡时长由「分钟」切换为「秒」的精确边界日期（提交 78ddab4 后次日）。
+const ColdShowerLegacyCutoffDate = "2026-11-16"
+
 // ColdShowerDetail 冷水澡记录
 type ColdShowerDetail struct {
-	Enabled   bool     `json:"enabled"`    // 是否打卡
-	Timing    string   `json:"timing"`     // 时段，如 "07:30" 或旧枚举 "morning"
-	Duration  int      `json:"duration"`   // 时长 (秒)
-	WaterTemp *float64 `json:"water_temp"` // 预估体感水温 (℃)，可空
-	Feeling   string   `json:"feeling"`    // refreshed, neutral, shivering
+	Enabled      bool     `json:"enabled"`                 // 是否打卡
+	Timing       string   `json:"timing"`                  // 时段，如 "07:30" 或旧枚举 "morning"
+	Duration     int      `json:"duration"`                // 时长 (秒)
+	DurationUnit string   `json:"duration_unit,omitempty"` // 单位标记：统一为 "s"
+	WaterTemp    *float64 `json:"water_temp"`              // 预估体感水温 (℃)，可空
+	Feeling      string   `json:"feeling"`                 // refreshed, neutral, shivering
+}
+
+func isMinuteUnit(unit string) bool {
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "m", "min", "minute", "minutes":
+		return true
+	}
+	return false
+}
+
+func isLegacyColdShowerTiming(timing string) bool {
+	switch timing {
+	case "morning", "post_workout", "evening":
+		return true
+	}
+	return false
+}
+
+// NormalizeDuration 把历史或带单位的冷水澡时长一次性归一化为秒并打标 duration_unit="s"。
+func (c *ColdShowerDetail) NormalizeDuration(recordDate string) {
+	if c == nil || (!c.Enabled && c.Duration == 0 && c.DurationUnit == "") {
+		return
+	}
+	unit := strings.ToLower(strings.TrimSpace(c.DurationUnit))
+	switch {
+	case unit == "s" || unit == "sec" || unit == "second" || unit == "seconds":
+		c.DurationUnit = "s"
+	case isMinuteUnit(unit):
+		if c.Duration > 0 {
+			c.Duration *= 60
+		}
+		c.DurationUnit = "s"
+	default:
+		if (isLegacyColdShowerTiming(c.Timing) || (recordDate != "" && recordDate < ColdShowerLegacyCutoffDate)) && c.Duration > 0 && c.Duration <= 10 {
+			c.Duration *= 60
+		}
+		c.DurationUnit = "s"
+	}
+}
+
+// NormalizeLiveInput 处理实时接口写入的冷水澡时长，绝不对未打标的秒数做 <= 10 猜测。
+func (c *ColdShowerDetail) NormalizeLiveInput() {
+	if c == nil {
+		return
+	}
+	if isMinuteUnit(c.DurationUnit) && c.Duration > 0 {
+		c.Duration *= 60
+	}
+	if c.Enabled || c.Duration > 0 || c.DurationUnit != "" {
+		c.DurationUnit = "s"
+	}
 }
 
 // ConcertaDetail 专注达服药与多维效能记录
@@ -217,8 +272,11 @@ func (dto *SaveRecordDTO) Validate() error {
 	if dto.JournalText != nil && len([]rune(*dto.JournalText)) > 2000 {
 		return fmt.Errorf("日记文本不能超过 2000 个字符")
 	}
-	if dto.ColdShower != nil && dto.ColdShower.WaterTemp != nil {
-		if *dto.ColdShower.WaterTemp < 0.0 || *dto.ColdShower.WaterTemp > 40.0 {
+	if dto.ColdShower != nil {
+		if dto.ColdShower.Duration < 0 || dto.ColdShower.Duration > 3600 {
+			return fmt.Errorf("冷水澡时长需在 0 ~ 3600 秒之间")
+		}
+		if dto.ColdShower.WaterTemp != nil && (*dto.ColdShower.WaterTemp < 0.0 || *dto.ColdShower.WaterTemp > 40.0) {
 			return fmt.Errorf("冷水澡水温需在 0.0 ~ 40.0 ℃ 之间")
 		}
 	}

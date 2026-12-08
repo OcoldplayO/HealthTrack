@@ -128,6 +128,8 @@ func TestSaveRecordDTOValidate(t *testing.T) {
 		{name: "sleep_hours > 24", dto: SaveRecordDTO{RecordDate: "2026-11-21", SleepHours: fPtr(24.1)}},
 		{name: "journal > 2000 runes", dto: SaveRecordDTO{RecordDate: "2026-11-21", JournalText: sPtr(strings.Repeat("字", 2001))}},
 		{name: "cold shower temp > 40", dto: SaveRecordDTO{RecordDate: "2026-11-21", ColdShower: &ColdShowerDetail{WaterTemp: fPtr(40.1)}}},
+		{name: "cold shower duration < 0", dto: SaveRecordDTO{RecordDate: "2026-12-05", ColdShower: &ColdShowerDetail{Enabled: true, Duration: -1}}},
+		{name: "cold shower duration > 3600", dto: SaveRecordDTO{RecordDate: "2026-12-05", ColdShower: &ColdShowerDetail{Enabled: true, Duration: 3601}}},
 		{name: "steps < 0", dto: SaveRecordDTO{RecordDate: "2026-11-21", Steps: iPtr(-1)}},
 		{name: "steps > 30000", dto: SaveRecordDTO{RecordDate: "2026-11-21", Steps: iPtr(30001)}},
 	}
@@ -138,5 +140,49 @@ func TestSaveRecordDTOValidate(t *testing.T) {
 				t.Fatalf("%s 预期返回校验错误，实际 nil", tc.name)
 			}
 		})
+	}
+}
+
+func TestColdShowerDurationNormalization(t *testing.T) {
+	// 1. 早期夏天旧数据（无 unit 且 <= 10）：转秒并打标 "s"
+	legacy := ColdShowerDetail{Enabled: true, Timing: "morning", Duration: 2}
+	legacy.NormalizeDuration("2026-07-10")
+	if legacy.Duration != 120 || legacy.DurationUnit != "s" {
+		t.Fatalf("早期分钟记录应转为 120s: %+v", legacy)
+	}
+
+	// 2. 早期日期已存成秒的数据（120s）：不重复乘 60
+	legacySec := ColdShowerDetail{Enabled: true, Timing: "07:30", Duration: 120}
+	legacySec.NormalizeDuration("2026-07-10")
+	if legacySec.Duration != 120 || legacySec.DurationUnit != "s" {
+		t.Fatalf("已按秒存储的数据不应二次乘 60: %+v", legacySec)
+	}
+
+	// 3. 新版 12 月 5 日 10 秒：无 unit 也不得猜测为 600
+	dec5 := ColdShowerDetail{Enabled: true, Timing: "07:30", Duration: 10}
+	dec5.NormalizeDuration("2026-12-05")
+	if dec5.Duration != 10 || dec5.DurationUnit != "s" {
+		t.Fatalf("2026-12-05 的 10s 不应变成 600: %+v", dec5)
+	}
+
+	// 4. 明确带 unit="s" 的旧日期小秒数：保持 10s
+	taggedOld := ColdShowerDetail{Enabled: true, Timing: "07:30", Duration: 10, DurationUnit: "s"}
+	taggedOld.NormalizeDuration("2026-07-10")
+	if taggedOld.Duration != 10 || taggedOld.DurationUnit != "s" {
+		t.Fatalf("已带 unit=s 的记录应原样保留: %+v", taggedOld)
+	}
+
+	// 5. 显式 unit="m"：换算为秒并转为 "s"
+	explicitMin := ColdShowerDetail{Enabled: true, Timing: "07:30", Duration: 3, DurationUnit: "m"}
+	explicitMin.NormalizeDuration("2026-12-05")
+	if explicitMin.Duration != 180 || explicitMin.DurationUnit != "s" {
+		t.Fatalf("显式分钟单位应转换为 180s: %+v", explicitMin)
+	}
+
+	// 6. 实时接口输入：即使修改旧日期，也不对 10s 做分钟猜测
+	live := ColdShowerDetail{Enabled: true, Timing: "07:30", Duration: 10}
+	live.NormalizeLiveInput()
+	if live.Duration != 10 || live.DurationUnit != "s" {
+		t.Fatalf("实时输入 10s 应原样保存并标记 unit=s: %+v", live)
 	}
 }

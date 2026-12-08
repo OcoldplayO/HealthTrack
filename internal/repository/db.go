@@ -2,7 +2,9 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"healthtrack/internal/model"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -227,6 +229,88 @@ func (m *DBManager) migrate() error {
 		}
 	}
 
+	if err := migrateColdShowerDurationUnit(m.DB); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// migrateColdShowerDurationUnit 为尚未携带 duration_unit 的历史冷水澡 JSON 执行一次性幂等迁移：
+// 2026-11-16 之前（或旧 timing 枚举）且 0 < duration <= 10 的分钟旧数据换算为秒并标记 "s"，
+// 其余记录保留原秒数并补标 "s"。已含 duration_unit 的行不再重复扫描。
+func migrateColdShowerDurationUnit(db *sql.DB) error {
+	rows, err := db.Query(`
+		SELECT id, record_date, cold_shower_json
+		FROM health_records
+		WHERE cold_shower_json IS NOT NULL
+		  AND cold_shower_json != ''
+		  AND cold_shower_json != '{}'
+		  AND cold_shower_json NOT LIKE '%"duration_unit"%'
+	`)
+	if err != nil {
+		return fmt.Errorf("查询待迁移冷水澡记录失败: %w", err)
+	}
+
+	type updateItem struct {
+		id       int64
+		jsonText string
+	}
+	var updates []updateItem
+	for rows.Next() {
+		var id int64
+		var recordDate, raw string
+		if scanErr := rows.Scan(&id, &recordDate, &raw); scanErr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("扫描冷水澡迁移记录失败: %w", scanErr)
+		}
+		var cs model.ColdShowerDetail
+		if unmarshalErr := json.Unmarshal([]byte(raw), &cs); unmarshalErr != nil {
+			continue
+		}
+		if !cs.Enabled && cs.Duration == 0 {
+			continue
+		}
+		cs.NormalizeDuration(recordDate)
+		b, marshalErr := json.Marshal(cs)
+		if marshalErr != nil {
+			return fmt.Errorf("序列化冷水澡迁移记录失败: %w", marshalErr)
+		}
+		updates = append(updates, updateItem{id: id, jsonText: string(b)})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("遍历冷水澡迁移记录失败: %w", err)
+	}
+	// SQLite 连接池 MaxOpenConns=1，必须先关闭 rows 再开启写事务，避免死锁。
+	_ = rows.Close()
+
+	if len(updates) == 0 {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("开启冷水澡单位迁移事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.Prepare(`UPDATE health_records SET cold_shower_json = ? WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("预编译冷水澡迁移语句失败: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, item := range updates {
+		if _, err := stmt.Exec(item.jsonText, item.id); err != nil {
+			return fmt.Errorf("更新冷水澡迁移记录 id=%d 失败: %w", item.id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交冷水澡单位迁移事务失败: %w", err)
+	}
+
+	slog.Info("已完成历史冷水澡时长单位迁移", "migrated", len(updates))
 	return nil
 }
 

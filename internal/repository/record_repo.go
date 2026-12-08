@@ -190,6 +190,9 @@ func (r *RecordRepository) SaveOrMerge(userID int64, dto *model.SaveRecordDTO, s
 		// 落库前把多选类型规范化为 Types 并把兼容字段 Type 同步为首个类型
 		dto.Exercise.SyncLegacyType()
 	}
+	if dto.ColdShower != nil {
+		dto.ColdShower.NormalizeLiveInput()
+	}
 
 	if existing == nil {
 		if _, err := tx.Exec(healthRecordInsertSQL,
@@ -513,6 +516,9 @@ func importInsertRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow) error {
 	if row.DTO.Exercise != nil {
 		row.DTO.Exercise.SyncLegacyType()
 	}
+	if row.DTO.ColdShower != nil {
+		row.DTO.ColdShower.NormalizeDuration(row.Date)
+	}
 	_, err := tx.Exec(healthRecordInsertSQL,
 		userID, row.Date, row.DTO.WeightAM, row.DTO.WeightPM, row.DTO.WaistSize,
 		row.DTO.SleepStartTime, row.DTO.SleepEndTime, row.DTO.SleepHours, tag,
@@ -555,6 +561,9 @@ func importUpdateRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow, old *mod
 
 	if row.DTO.Exercise != nil {
 		row.DTO.Exercise.SyncLegacyType()
+	}
+	if row.DTO.ColdShower != nil {
+		row.DTO.ColdShower.NormalizeDuration(row.Date)
 	}
 
 	_, err := tx.Exec(healthRecordUpdateSQL,

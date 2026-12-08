@@ -2,7 +2,9 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"healthtrack/internal/model"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,4 +142,55 @@ func TestPruneOldBackupsKeeps14DailyAnd4Weekly(t *testing.T) {
 	if len(weekCount) == 0 {
 		t.Fatal("第 15~42 天区间应至少保留周备快照")
 	}
+}
+
+func TestMigrateColdShowerDurationUnitIsAccurateAndIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := InitDB(filepath.Join(dir, "health.db"), filepath.Join(dir, "backups"))
+	if err != nil {
+		t.Fatalf("初始化数据库失败: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	seed := []struct {
+		date string
+		raw  string
+	}{
+		{"2026-07-15", `{"enabled":true,"timing":"morning","duration":2,"water_temp":18,"feeling":"refreshed"}`},
+		{"2026-07-20", `{"enabled":true,"timing":"07:30","duration":120,"feeling":"refreshed"}`},
+		{"2026-12-05", `{"enabled":true,"timing":"07:30","duration":10,"water_temp":3,"feeling":"shivering"}`},
+		{"2026-12-06", `{"enabled":true,"timing":"07:30","duration":5,"duration_unit":"s","feeling":"refreshed"}`},
+	}
+	for _, s := range seed {
+		if _, err := mgr.DB.Exec(`INSERT INTO health_records (user_id, record_date, cold_shower_json) VALUES (1, ?, ?)`, s.date, s.raw); err != nil {
+			t.Fatalf("写入种子记录 %s 失败: %v", s.date, err)
+		}
+	}
+
+	// 连续执行两次迁移，验证首次精确转换且二次幂等
+	for round := 1; round <= 2; round++ {
+		if err := mgr.AutoMigrate(); err != nil {
+			t.Fatalf("第 %d 次 AutoMigrate 失败: %v", round, err)
+		}
+	}
+
+	check := func(date string, wantDur int, wantUnit string) {
+		t.Helper()
+		var raw string
+		if err := mgr.DB.QueryRow(`SELECT cold_shower_json FROM health_records WHERE record_date = ?`, date).Scan(&raw); err != nil {
+			t.Fatalf("查询 %s 失败: %v", date, err)
+		}
+		var cs model.ColdShowerDetail
+		if err := json.Unmarshal([]byte(raw), &cs); err != nil {
+			t.Fatalf("解析 %s JSON 失败 (%s): %v", date, raw, err)
+		}
+		if cs.Duration != wantDur || cs.DurationUnit != wantUnit {
+			t.Fatalf("%s 预期 duration=%d unit=%q，实际 %+v", date, wantDur, wantUnit, cs)
+		}
+	}
+
+	check("2026-07-15", 120, "s")
+	check("2026-07-20", 120, "s")
+	check("2026-12-05", 10, "s")
+	check("2026-12-06", 5, "s")
 }

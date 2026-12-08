@@ -121,3 +121,27 @@ func TestFormatLunchSummaryProteinBands(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPromptContextKeepsSmallColdShowerSeconds(t *testing.T) {
+	svc := NewInsightService(nil)
+	ctx := svc.BuildPromptContext([]*model.HealthRecord{
+		{
+			RecordDate: "2026-12-05",
+			SleepTag:   "GREEN",
+			ColdShower: &model.ColdShowerDetail{
+				Enabled:      true,
+				Timing:       "07:30",
+				Duration:     10,
+				DurationUnit: "s",
+				WaterTemp:    floatPtr(3.0),
+				Feeling:      "shivering",
+			},
+		},
+	})
+	if !strings.Contains(ctx, "07:30(3.0℃/10秒/shivering)") {
+		t.Fatalf("AI 洞察上下文应保留 10 秒冷水澡，实际:\n%s", ctx)
+	}
+	if strings.Contains(ctx, "600秒") {
+		t.Fatalf("AI 洞察上下文不应将 10 秒错误放大为 600 秒:\n%s", ctx)
+	}
+}
