@@ -472,3 +472,26 @@ func TestJSONUnknownStructureRejected(t *testing.T) {
 		t.Fatalf("未识别的 JSON 结构应整体拒绝: %+v", preview)
 	}
 }
+
+func TestPreviewDetectsDuplicateAfterConfirm(t *testing.T) {
+	h, _, _ := newTestImportHandler(t)
+
+	content := "记录日期,晨起空腹体重(kg)\n2026-10-08,75.4\n"
+	first := previewCSV(t, h, content)
+	if !first.CanConfirm || first.Duplicate != nil {
+		t.Fatalf("首次预检不应命中重复记录: %+v", first)
+	}
+
+	status, msg, result := confirmImport(t, h, first.Token, model.ImportConflictMerge, false)
+	if status != http.StatusOK || result.Status != model.ImportStatusSuccess || result.BatchID == 0 {
+		t.Fatalf("首次确认应成功: %d %s %+v", status, msg, result)
+	}
+
+	second := previewCSV(t, h, content)
+	if second.Duplicate == nil {
+		t.Fatalf("重复预检同一文件应返回 duplicate 提醒: %+v", second)
+	}
+	if second.Duplicate.BatchID != result.BatchID || second.Duplicate.Inserted != 1 {
+		t.Fatalf("duplicate 字段不符: %+v", second.Duplicate)
+	}
+}

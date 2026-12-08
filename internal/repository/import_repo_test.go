@@ -18,119 +18,64 @@ func newTestImportRepo(t *testing.T) (*ImportRepository, *DBManager) {
 	return NewImportRepository(mgr.DB), mgr
 }
 
-func TestImportBatchLifecycle(t *testing.T) {
+func TestImportBatchRecordAndFindLatestByHash(t *testing.T) {
 	repo, _ := newTestImportRepo(t)
 
-	b := &model.ImportBatch{
+	if missing, err := repo.FindLatestByHash(1, ""); err != nil || missing != nil {
+		t.Fatalf("空哈希应返回 nil, nil，实际 got=%+v err=%v", missing, err)
+	}
+	if missing, err := repo.FindLatestByHash(1, "not-found"); err != nil || missing != nil {
+		t.Fatalf("未知哈希应返回 nil, nil，实际 got=%+v err=%v", missing, err)
+	}
+
+	first := &model.ImportBatch{
 		UserID:       1,
 		SourceType:   "csv",
 		FileName:     "HealthTrack_export_all_20261022.csv",
 		FileHash:     "abc123",
 		FileSize:     12697,
 		TotalRows:    46,
-		ConflictMode: "merge",
-		Status:       model.ImportStatusPending,
-		AttemptNo:    1,
-		DetailJSON:   "{}",
+		Inserted:     10,
+		Updated:      5,
+		ConflictMode: model.ImportConflictMerge,
+		Status:       model.ImportStatusSuccess,
 	}
-	if err := repo.Create(b); err != nil {
-		t.Fatalf("创建批次失败: %v", err)
+	if err := repo.Record(first); err != nil {
+		t.Fatalf("记录首次导入失败: %v", err)
 	}
-	if b.ID == 0 {
+	if first.ID == 0 {
 		t.Fatal("期望回填自增 ID")
 	}
 
-	got, err := repo.GetByID(1, b.ID)
-	if err != nil {
-		t.Fatalf("查询批次失败: %v", err)
+	second := &model.ImportBatch{
+		UserID:       1,
+		SourceType:   "csv",
+		FileName:     "HealthTrack_export_all_20261022.csv",
+		FileHash:     "abc123",
+		FileSize:     12697,
+		TotalRows:    46,
+		Inserted:     12,
+		Updated:      28,
+		Skipped:      2,
+		Warnings:     4,
+		Errors:       2,
+		ConflictMode: model.ImportConflictMerge,
+		SkipErrors:   true,
+		Status:       model.ImportStatusPartial,
 	}
-	if got == nil || got.FileHash != "abc123" || got.Status != model.ImportStatusPending {
-		t.Fatalf("批次字段不符: %+v", got)
-	}
-
-	b.Inserted = 12
-	b.Updated = 28
-	b.Skipped = 2
-	b.Warnings = 4
-	b.Errors = 2
-	b.Status = model.ImportStatusPartial
-	b.ErrorMessage = ""
-	if err := repo.UpdateResult(b); err != nil {
-		t.Fatalf("更新批次结果失败: %v", err)
-	}
-
-	got, _ = repo.GetByID(1, b.ID)
-	if got.Status != model.ImportStatusPartial || got.Inserted != 12 || got.Updated != 28 || got.Skipped != 2 {
-		t.Fatalf("结果统计未落库: %+v", got)
-	}
-	if got.FinishedAt == nil {
-		t.Fatal("期望写入完成时间")
-	}
-
-	// 同一批次不允许被重复更新，避免重试覆盖历史。
-	if err := repo.UpdateResult(b); err == nil {
-		t.Fatal("已结束的批次不应再次更新")
+	if err := repo.Record(second); err != nil {
+		t.Fatalf("记录第二次导入失败: %v", err)
 	}
 
 	latest, err := repo.FindLatestByHash(1, "abc123")
-	if err != nil || latest == nil || latest.ID != b.ID {
+	if err != nil || latest == nil {
 		t.Fatalf("按哈希查询最近批次失败: %v %+v", err, latest)
 	}
-}
-
-func TestMarkPendingInterrupted(t *testing.T) {
-	repo, _ := newTestImportRepo(t)
-
-	done := &model.ImportBatch{UserID: 1, SourceType: "csv", FileHash: "done", Status: model.ImportStatusPending, ConflictMode: "merge", DetailJSON: "{}"}
-	if err := repo.Create(done); err != nil {
-		t.Fatalf("创建批次失败: %v", err)
+	if latest.ID != second.ID || latest.Status != model.ImportStatusPartial ||
+		latest.Inserted != 12 || latest.Updated != 28 || latest.Skipped != 2 || !latest.SkipErrors {
+		t.Fatalf("期望返回同哈希最新记录，实际 %+v", latest)
 	}
-	done.Status = model.ImportStatusSuccess
-	if err := repo.UpdateResult(done); err != nil {
-		t.Fatalf("更新批次失败: %v", err)
-	}
-
-	pending := &model.ImportBatch{UserID: 1, SourceType: "csv", FileHash: "pending", Status: model.ImportStatusPending, ConflictMode: "merge", DetailJSON: "{}"}
-	if err := repo.Create(pending); err != nil {
-		t.Fatalf("创建批次失败: %v", err)
-	}
-
-	n, err := repo.MarkPendingInterrupted(1)
-	if err != nil {
-		t.Fatalf("标记中断失败: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("期望标记 1 条，实际 %d", n)
-	}
-
-	got, _ := repo.GetByID(1, pending.ID)
-	if got.Status != model.ImportStatusInterrupted {
-		t.Fatalf("期望 interrupted，实际 %s", got.Status)
-	}
-	finished, _ := repo.GetByID(1, done.ID)
-	if finished.Status != model.ImportStatusSuccess {
-		t.Fatalf("已结束批次不应被改动，实际 %s", finished.Status)
-	}
-}
-
-func TestListImportBatches(t *testing.T) {
-	repo, _ := newTestImportRepo(t)
-
-	for i := 0; i < 3; i++ {
-		b := &model.ImportBatch{UserID: 1, SourceType: "memo", Status: model.ImportStatusPending, ConflictMode: "merge", DetailJSON: "{}"}
-		if err := repo.Create(b); err != nil {
-			t.Fatalf("创建批次失败: %v", err)
-		}
-	}
-
-	list, err := repo.List(1, 2)
-	if err != nil {
-		t.Fatalf("查询列表失败: %v", err)
-	}
-	if len(list) != 2 {
-		t.Fatalf("期望 2 条，实际 %d", len(list))
-	}
-	if list[0].ID <= list[1].ID {
-		t.Fatal("期望按 ID 倒序返回")
+	if latest.FinishedAt == nil {
+		t.Fatal("期望写入完成时间")
 	}
 }

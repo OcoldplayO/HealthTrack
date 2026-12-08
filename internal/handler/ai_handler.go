@@ -96,15 +96,60 @@ func (h *AIHandler) setupSSE(w http.ResponseWriter, r *http.Request) (http.Flush
 	return flusher, ok
 }
 
+func (h *AIHandler) beginSSE(w http.ResponseWriter, r *http.Request) (http.Flusher, bool) {
+	flusher, ok := h.setupSSE(w, r)
+	if !ok {
+		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
+		return nil, false
+	}
+	return flusher, true
+}
+
+func sseFailFlush(w http.ResponseWriter, flusher http.Flusher, text string) {
+	sseFail(w, text)
+	flusher.Flush()
+}
+
+func parseTZOffset(q url.Values) (int, bool) {
+	tzOffset := atoiDefault(q.Get("tz_offset"), 0)
+	if tzOffset < -720 || tzOffset > 840 {
+		return 0, false
+	}
+	return tzOffset, true
+}
+
+func parseTZOffsetClamped(q url.Values) int {
+	if tzOffset, ok := parseTZOffset(q); ok {
+		return tzOffset
+	}
+	return 0
+}
+
+// loadPromptTemplate 优先读取磁盘 prompts/<filename>，失败或空文件（如 Android 未打包）时回落到内嵌模板。
+func loadPromptTemplate(filename, fallback string) string {
+	path := filepath.Join(config.FindProjectRoot(), "prompts", filename)
+	if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
+		return string(data)
+	}
+	return fallback
+}
+
+func (h *AIHandler) persistInsight(item *model.AIInsight, label string) {
+	if _, err := h.insightRepo.Insert(item); err != nil {
+		slog.Error("保存"+label+"失败", "err", err)
+	} else {
+		slog.Info(label+"已存档", "scope", item.Scope, "start", item.StartDate, "end", item.EndDate)
+	}
+}
+
 // StreamInsight 生理周期洞察：GET /api/v1/insights/stream?days=7|30|60&end_date=YYYY-MM-DD&tz_offset=480
 // end_date 为分析窗口的截止日（缺省 = 客户端本地今天），窗口 = 截止日向前回溯 days-1 天。
 // 日期与时区一律由前端上报：服务端进程时区不可信（安卓端 Go 进程运行在 UTC），
 // 若直接用 time.Now() 当"今天"，会把客户端凌晨的请求算到前一天。
 func (h *AIHandler) StreamInsight(w http.ResponseWriter, r *http.Request) {
 	cfg := h.configs.Snapshot()
-	flusher, ok := h.setupSSE(w, r)
+	flusher, ok := h.beginSSE(w, r)
 	if !ok {
-		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
 		return
 	}
 
@@ -116,26 +161,19 @@ func (h *AIHandler) StreamInsight(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	tzOffset := atoiDefault(r.URL.Query().Get("tz_offset"), 0)
-	if tzOffset < -720 || tzOffset > 840 {
-		tzOffset = 0
-	}
-	today := clientToday(tzOffset)
-
+	today := clientToday(parseTZOffsetClamped(r.URL.Query()))
 	endDate := r.URL.Query().Get("end_date")
 	if endDate == "" {
 		endDate = today
 	}
 	et, err := time.Parse("2006-01-02", endDate)
 	if err != nil {
-		sseFail(w, "截止日参数非法，应为 YYYY-MM-DD。")
-		flusher.Flush()
+		sseFailFlush(w, flusher, "截止日参数非法，应为 YYYY-MM-DD。")
 		return
 	}
 	// 不支持未来日期。ISO 日期可直接做字符串比较。
 	if endDate > today {
-		sseFail(w, "不支持生成未来日期的洞察，请选择今天或更早的截止日。")
-		flusher.Flush()
+		sseFailFlush(w, flusher, "不支持生成未来日期的洞察，请选择今天或更早的截止日。")
 		return
 	}
 	startDate := et.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
@@ -143,36 +181,18 @@ func (h *AIHandler) StreamInsight(w http.ResponseWriter, r *http.Request) {
 	userID := int64(1)
 	records, err := h.repoSvc.GetHistoryRecords(userID, startDate, endDate)
 	if err != nil || len(records) == 0 {
-		sseFail(w, "该分析周期内暂未检索到健康数据，请调整截止日后重试，或先在【记一笔】中打卡。")
-		flusher.Flush()
+		sseFailFlush(w, flusher, "该分析周期内暂未检索到健康数据，请调整截止日后重试，或先在【记一笔】中打卡。")
 		return
-	}
-
-	// 构建预计算特征上下文
-	dataContext := h.insight.BuildPromptContext(records)
-
-	// 读取提示词模板 prompts/insight_v1.txt。
-	// 磁盘读取失败（例如 Android 端 prompts 目录未打包进 APK）时，回退到内嵌的默认模板，避免报“模板文件不存在”。
-	promptPath := filepath.Join(config.FindProjectRoot(), "prompts", "insight_v1.txt")
-	promptTpl, err := os.ReadFile(promptPath)
-	if err != nil {
-		promptTpl = []byte(service.DefaultPrompt())
 	}
 
 	// 显式声明本次分析周期（以用户所选截止日为准）。数据上下文只反映"实际有记录的区间"，
 	// 若不声明请求窗口，模型会把"数据覆盖了多少天"误当成"本次分析的是多少天"。
+	promptTpl := loadPromptTemplate("insight_v1.txt", service.DefaultPrompt())
 	windowLine := fmt.Sprintf("【本次分析周期】截至 %s 的近 %d 天（请求窗口 %s 至 %s）\n\n", endDate, days, startDate, endDate)
-
-	fullUserContent := fmt.Sprintf("%s\n\n%s%s", string(promptTpl), windowLine, dataContext)
-
-	if cfg.AI.APIKey == "" || strings.Contains(cfg.AI.APIKey, "your_api_key") {
-		sseFail(w, "未检测到有效的大模型 API Key，请在设置中配置 API Key。")
-		flusher.Flush()
-		return
-	}
+	fullUserContent := fmt.Sprintf("%s\n\n%s%s", promptTpl, windowLine, h.insight.BuildPromptContext(records))
 
 	h.proxyChat(r.Context(), w, flusher, cfg.AI, systemInstruction, fullUserContent, func(content, thinking string) {
-		saved := &model.AIInsight{
+		h.persistInsight(&model.AIInsight{
 			UserID:    userID,
 			Scope:     "health",
 			RangeDays: days,
@@ -181,12 +201,7 @@ func (h *AIHandler) StreamInsight(w http.ResponseWriter, r *http.Request) {
 			Content:   content,
 			Thinking:  thinking,
 			Model:     cfg.AI.Model,
-		}
-		if _, err := h.insightRepo.Insert(saved); err != nil {
-			slog.Error("保存 AI 洞察存档失败", "err", err)
-		} else {
-			slog.Info("AI 洞察已存档", "range_days", days, "start", startDate, "end", endDate)
-		}
+		}, "AI 洞察")
 	})
 }
 
@@ -201,70 +216,68 @@ func sseFail(w io.Writer, text string) {
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 }
 
-// StreamCompare 阶段对比洞察：GET /api/v1/insights/compare/stream?month_a=YYYY-MM&month_b=YYYY-MM&tz_offset=480
-// 两个月份缺省时回落到「上月 vs 上上个月」（按客户端本地今天推算），服务端只做三类校验：
-// ① 月份格式合法；② 两月不是同一个；③ 不得选择未来的月（未过完的当月允许，但会带上数据不足标注）。
-// 七项指标一律由 CompareService 在后端先行聚合，模型只读表与归因，不做任何跨月数值减法。
-func (h *AIHandler) StreamCompare(w http.ResponseWriter, r *http.Request) {
-	cfg := h.configs.Snapshot()
-	flusher, ok := h.setupSSE(w, r)
+func (h *AIHandler) resolveCompareInput(userID int64, q url.Values, strictTZ bool) (monthA, monthB string, metricsA, metricsB *model.CompareMetrics, errMsg string) {
+	tzOffset, ok := parseTZOffset(q)
 	if !ok {
-		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
-		return
-	}
-
-	q := r.URL.Query()
-	tzOffset := atoiDefault(q.Get("tz_offset"), 0)
-	if tzOffset < -720 || tzOffset > 840 {
+		if strictTZ {
+			return "", "", nil, nil, "非法的 tz_offset"
+		}
 		tzOffset = 0
 	}
 	today := clientToday(tzOffset)
 
-	monthA := strings.TrimSpace(q.Get("month_a"))
-	monthB := strings.TrimSpace(q.Get("month_b"))
+	monthA = strings.TrimSpace(q.Get("month_a"))
+	monthB = strings.TrimSpace(q.Get("month_b"))
 	if monthA == "" {
 		monthA = service.PrevMonth(today[:7])
 	}
 	if monthB == "" {
 		monthB = service.PrevMonth(monthA)
 	}
-
-	fail := func(msg string) {
-		sseFail(w, msg)
-		flusher.Flush()
+	if monthA == monthB {
+		return "", "", nil, nil, "对比的两个月份不能相同，请重新选择。"
 	}
 
-	if monthA == monthB {
-		fail("对比的两个月份不能相同，请重新选择。")
+	var err error
+	metricsA, err = h.compare.BuildMonthMetrics(userID, monthA, today)
+	if err != nil {
+		slog.Warn("阶段对比聚合失败", "month_a", monthA, "err", err)
+		return "", "", nil, nil, "对比月份参数非法：不能选择未来的月份，或月份格式不是 YYYY-MM。"
+	}
+	metricsB, err = h.compare.BuildMonthMetrics(userID, monthB, today)
+	if err != nil {
+		slog.Warn("阶段对比聚合失败", "month_b", monthB, "err", err)
+		return "", "", nil, nil, "对比月份参数非法：不能选择未来的月份，或月份格式不是 YYYY-MM。"
+	}
+	return monthA, monthB, metricsA, metricsB, ""
+}
+
+// StreamCompare 阶段对比洞察：GET /api/v1/insights/compare/stream?month_a=YYYY-MM&month_b=YYYY-MM&tz_offset=480
+// 两个月份缺省时回落到「上月 vs 上上个月」（按客户端本地今天推算），服务端只做三类校验：
+// ① 月份格式合法；② 两月不是同一个；③ 不得选择未来的月（未过完的当月允许，但会带上数据不足标注）。
+// 七项指标一律由 CompareService 在后端先行聚合，模型只读表与归因，不做任何跨月数值减法。
+func (h *AIHandler) StreamCompare(w http.ResponseWriter, r *http.Request) {
+	cfg := h.configs.Snapshot()
+	flusher, ok := h.beginSSE(w, r)
+	if !ok {
 		return
 	}
 
 	userID := int64(1)
-	metricsA, err := h.compare.BuildMonthMetrics(userID, monthA, today)
-	if err != nil {
-		slog.Warn("阶段对比聚合失败", "month_a", monthA, "err", err)
-		fail("对比月份参数非法：不能选择未来的月份，或月份格式不是 YYYY-MM。")
-		return
-	}
-	metricsB, err := h.compare.BuildMonthMetrics(userID, monthB, today)
-	if err != nil {
-		slog.Warn("阶段对比聚合失败", "month_b", monthB, "err", err)
-		fail("对比月份参数非法：不能选择未来的月份，或月份格式不是 YYYY-MM。")
+	monthA, monthB, metricsA, metricsB, errMsg := h.resolveCompareInput(userID, r.URL.Query(), false)
+	if errMsg != "" {
+		sseFailFlush(w, flusher, errMsg)
 		return
 	}
 	if metricsA.RecordDays == 0 || metricsB.RecordDays == 0 {
-		fail(fmt.Sprintf("对比的两个月中至少有一个月没有打卡记录（%s 共 %d 条 / %s 共 %d 条），请更换月份后重试。",
+		sseFailFlush(w, flusher, fmt.Sprintf("对比的两个月中至少有一个月没有打卡记录（%s 共 %d 条 / %s 共 %d 条），请更换月份后重试。",
 			metricsA.Month, metricsA.RecordDays, metricsB.Month, metricsB.RecordDays))
 		return
 	}
 
-	if cfg.AI.APIKey == "" || strings.Contains(cfg.AI.APIKey, "your_api_key") {
-		fail("未检测到有效的大模型 API Key，请在 config.yaml 中配置 AI.APIKey。")
-		return
-	}
-
+	tpl := loadPromptTemplate("compare_v1.txt", service.DefaultComparePrompt())
 	fullUserContent := fmt.Sprintf("%s\n\n%s",
-		strings.TrimRight(loadComparePromptTemplate(), "\n"),
+		strings.TrimRight(tpl, "\n"),
 		service.ComparePromptContext(metricsA, metricsB, h.compareNotes(userID, metricsA), h.compareNotes(userID, metricsB)))
 
 	// 记录的窗口取两月并集（实际识别以 meta_json 里的月 A / 月 B 为准）
@@ -275,15 +288,14 @@ func (h *AIHandler) StreamCompare(w http.ResponseWriter, r *http.Request) {
 	if metricsB.EndDate > spanEnd {
 		spanEnd = metricsB.EndDate
 	}
-	meta := &model.CompareMeta{MonthA: monthA, MonthB: monthB, MetricsA: metricsA, MetricsB: metricsB}
-	metaJSON, err := json.Marshal(meta)
+	metaJSON, err := json.Marshal(&model.CompareMeta{MonthA: monthA, MonthB: monthB, MetricsA: metricsA, MetricsB: metricsB})
 	if err != nil {
 		slog.Error("序列化阶段对比快照失败", "err", err)
 		metaJSON = []byte("{}")
 	}
 
 	h.proxyChat(r.Context(), w, flusher, cfg.AI, compareSystemInstruction, fullUserContent, func(content, thinking string) {
-		saved := &model.AIInsight{
+		h.persistInsight(&model.AIInsight{
 			UserID:    userID,
 			Scope:     "compare",
 			RangeDays: 0,
@@ -293,12 +305,7 @@ func (h *AIHandler) StreamCompare(w http.ResponseWriter, r *http.Request) {
 			Thinking:  thinking,
 			Model:     cfg.AI.Model,
 			MetaJSON:  string(metaJSON),
-		}
-		if _, err := h.insightRepo.Insert(saved); err != nil {
-			slog.Error("保存阶段对比洞察失败", "err", err)
-		} else {
-			slog.Info("阶段对比洞察已存档", "month_a", monthA, "month_b", monthB)
-		}
+		}, "阶段对比洞察")
 	})
 }
 
@@ -312,36 +319,10 @@ func (h *AIHandler) ComparePeriod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	q := r.URL.Query()
-	tzOffset := atoiDefault(q.Get("tz_offset"), 0)
-	if tzOffset < -720 || tzOffset > 840 {
-		writeJSON(w, http.StatusOK, model.Error(model.CodeParamError, "非法的 tz_offset"))
-		return
-	}
-	today := clientToday(tzOffset)
-
-	monthA := strings.TrimSpace(q.Get("month_a"))
-	monthB := strings.TrimSpace(q.Get("month_b"))
-	if monthA == "" {
-		monthA = service.PrevMonth(today[:7])
-	}
-	if monthB == "" {
-		monthB = service.PrevMonth(monthA)
-	}
-	if monthA == monthB {
-		writeJSON(w, http.StatusOK, model.Error(model.CodeParamError, "对比的两个月份不能相同"))
-		return
-	}
-
 	userID := int64(1)
-	metricsA, err := h.compare.BuildMonthMetrics(userID, monthA, today)
-	if err != nil {
-		writeJSON(w, http.StatusOK, model.Error(model.CodeParamError, "非法的对比月份，不能选择未来的月份"))
-		return
-	}
-	metricsB, err := h.compare.BuildMonthMetrics(userID, monthB, today)
-	if err != nil {
-		writeJSON(w, http.StatusOK, model.Error(model.CodeParamError, "非法的对比月份，不能选择未来的月份"))
+	monthA, monthB, metricsA, metricsB, errMsg := h.resolveCompareInput(userID, r.URL.Query(), true)
+	if errMsg != "" {
+		writeJSON(w, http.StatusOK, model.Error(model.CodeParamError, errMsg))
 		return
 	}
 
@@ -380,33 +361,17 @@ func (h *AIHandler) compareNotes(userID int64, m *model.CompareMetrics) []string
 	return notes
 }
 
-// loadComparePromptTemplate 读取阶段对比的提示词模板。
-// 与「洞察」页同一套策略：优先读磁盘 prompts/compare_v1.txt，
-// 读取失败或内容为空时（例如 Android 端未打包 prompts 目录）回退到内嵌模板。
-func loadComparePromptTemplate() string {
-	path := filepath.Join(config.FindProjectRoot(), "prompts", "compare_v1.txt")
-	if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
-		return string(data)
-	}
-	return service.DefaultComparePrompt()
-}
-
 // StreamEveningInsight 睡前小结洞察：GET /api/v1/evening/insight/stream?date=YYYY-MM-DD
 func (h *AIHandler) StreamEveningInsight(w http.ResponseWriter, r *http.Request) {
 	cfg := h.configs.Snapshot()
-	flusher, ok := h.setupSSE(w, r)
+	flusher, ok := h.beginSSE(w, r)
 	if !ok {
-		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
 		return
 	}
 
-	tzOffset := atoiDefault(r.URL.Query().Get("tz_offset"), 0)
-	if tzOffset < -720 || tzOffset > 840 {
-		tzOffset = 0
-	}
 	date := strings.TrimSpace(r.URL.Query().Get("date"))
 	if date == "" {
-		date = clientToday(tzOffset)
+		date = clientToday(parseTZOffsetClamped(r.URL.Query()))
 	}
 	// 关联生理数据的窗口长度：前端可选 7 / 30 天，默认 7 天。
 	days := 7
@@ -419,13 +384,11 @@ func (h *AIHandler) StreamEveningInsight(w http.ResponseWriter, r *http.Request)
 
 	summary, err := h.eveningRepo.GetByDate(userID, date)
 	if err != nil {
-		sseFail(w, "读取睡前小结失败: "+err.Error())
-		flusher.Flush()
+		sseFailFlush(w, flusher, "读取睡前小结失败: "+err.Error())
 		return
 	}
 	if summary == nil {
-		sseFail(w, "这一天还没有写下睡前小结，请先保存小结后再生成洞察。")
-		flusher.Flush()
+		sseFailFlush(w, flusher, "这一天还没有写下睡前小结，请先保存小结后再生成洞察。")
 		return
 	}
 
@@ -437,20 +400,15 @@ func (h *AIHandler) StreamEveningInsight(w http.ResponseWriter, r *http.Request)
 	records, _ := h.repoSvc.GetHistoryRecords(userID, startDate, date)
 	physioContext := h.insight.BuildPromptContext(records)
 
-	userContent := buildEveningInsightPrompt(loadEveningPromptTemplate(), date, days, startDate, summary, physioContext)
-
-	if cfg.AI.APIKey == "" || strings.Contains(cfg.AI.APIKey, "your_api_key") {
-		sseFail(w, "未检测到有效的大模型 API Key，请在设置中配置 API Key。")
-		flusher.Flush()
-		return
-	}
+	tpl := loadPromptTemplate("evening_insight_v1.txt", service.DefaultEveningPrompt())
+	userContent := buildEveningInsightPrompt(tpl, date, days, startDate, summary, physioContext)
 
 	h.proxyChat(r.Context(), w, flusher, cfg.AI, eveningSystemInstruction, userContent, func(content, thinking string) {
 		// 同一日期仅保留最新一条小结洞察
 		if _, err := h.insightRepo.DeleteByDateScope(userID, "evening", date); err != nil {
 			slog.Error("清理旧小结洞察失败", "err", err)
 		}
-		saved := &model.AIInsight{
+		h.persistInsight(&model.AIInsight{
 			UserID:    userID,
 			Scope:     "evening",
 			RangeDays: days,
@@ -459,24 +417,8 @@ func (h *AIHandler) StreamEveningInsight(w http.ResponseWriter, r *http.Request)
 			Content:   content,
 			Thinking:  thinking,
 			Model:     cfg.AI.Model,
-		}
-		if _, err := h.insightRepo.Insert(saved); err != nil {
-			slog.Error("保存小结洞察失败", "err", err)
-		} else {
-			slog.Info("小结洞察已存档", "date", date)
-		}
+		}, "小结洞察")
 	})
-}
-
-// loadEveningPromptTemplate 读取睡前小结洞察的提示词模板。
-// 与「洞察」页同一套策略：优先读取磁盘 prompts/evening_insight_v1.txt，
-// 读取失败或内容为空时（例如 Android 端未打包 prompts 目录）回退到内嵌模板。
-func loadEveningPromptTemplate() string {
-	path := filepath.Join(config.FindProjectRoot(), "prompts", "evening_insight_v1.txt")
-	if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
-		return string(data)
-	}
-	return service.DefaultEveningPrompt()
 }
 
 // buildEveningInsightPrompt 组装睡前小结洞察的 user 消息内容。
@@ -515,6 +457,11 @@ func buildEveningInsightPrompt(tpl, date string, days int, startDate string, s *
 
 // proxyChat 组装并转发上游大模型的 OpenAI 兼容流式响应，累积正文与思维链后回调落库。
 func (h *AIHandler) proxyChat(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, aiCfg config.AIConfig, systemPrompt, userContent string, onDone func(content, thinking string)) {
+	if aiCfg.APIKey == "" || strings.Contains(aiCfg.APIKey, "your_api_key") {
+		sseFailFlush(w, flusher, "未检测到有效的大模型 API Key，请在设置中配置 API Key。")
+		return
+	}
+
 	requestBody := map[string]interface{}{
 		"model":       aiCfg.Model,
 		"stream":      true,
@@ -535,16 +482,14 @@ func (h *AIHandler) proxyChat(ctx context.Context, w http.ResponseWriter, flushe
 
 	jsonPayload, err := json.Marshal(requestBody)
 	if err != nil {
-		sseFail(w, "序列化 AI 请求失败: "+err.Error())
-		flusher.Flush()
+		sseFailFlush(w, flusher, "序列化 AI 请求失败: "+err.Error())
 		return
 	}
 
 	reqURL := strings.TrimRight(aiCfg.BaseURL, "/") + "/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewBuffer(jsonPayload))
 	if err != nil {
-		sseFail(w, "创建 AI 请求失败: "+err.Error())
-		flusher.Flush()
+		sseFailFlush(w, flusher, "创建 AI 请求失败: "+err.Error())
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+aiCfg.APIKey)
@@ -557,8 +502,7 @@ func (h *AIHandler) proxyChat(ctx context.Context, w http.ResponseWriter, flushe
 	resp, err := client.Do(req)
 	if err != nil {
 		slog.Error("上游大模型通信失败", "err", err)
-		sseFail(w, "上游大模型通信失败: "+err.Error())
-		flusher.Flush()
+		sseFailFlush(w, flusher, "上游大模型通信失败: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
@@ -566,8 +510,7 @@ func (h *AIHandler) proxyChat(ctx context.Context, w http.ResponseWriter, flushe
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		slog.Error("上游大模型拒绝响应", "status", resp.StatusCode, "body", string(bodyBytes))
-		sseFail(w, fmt.Sprintf("上游大模型拒绝响应 (状态码 %d): %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes))))
-		flusher.Flush()
+		sseFailFlush(w, flusher, fmt.Sprintf("上游大模型拒绝响应 (状态码 %d): %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes))))
 		return
 	}
 

@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,16 +27,20 @@ const (
 )
 
 // ImportPreviewInput 预检入参：文件与备忘录文本二选一。
-// 后三个字段仅在服务内部（失败重试）使用，不从 HTTP 入参解析。
 type ImportPreviewInput struct {
 	FileName string
 	Data     []byte
 	Memo     string
 	YearBase int
+}
 
-	cachePath   string // 复用已有原文件缓存，避免重试时重复落盘
-	rootBatchID int64  // 重试链的根批次
-	attemptNo   int    // 本次是第几次尝试
+const importCSVHeader = "记录日期,晨起空腹体重(kg),睡前体重(kg),腰围(cm),就寝时间,起床时间,睡眠时长(小时),运动标签,日记备注"
+
+// ImportTemplateCSV 返回带 BOM 的导入模板，含两行示例。
+func ImportTemplateCSV() []byte {
+	return []byte("\ufeff" + importCSVHeader + "\n" +
+		"2026-10-01,76.9,78.2,78,23:30,07:00,7.5,\"[\"\"有氧\"\",\"\"无氧\"\"]\",今天状态不错\n" +
+		"2026-10-02,76.8,,,,,,,早上有点累\n")
 }
 
 // ImportFieldChange 单个字段的变更，用于预览中的「旧值 → 新值」。
@@ -96,19 +99,16 @@ type ImportPreview struct {
 }
 
 type cachedPreview struct {
-	userID      int64
-	source      string
-	fileName    string
-	fileHash    string
-	fileSize    int64
-	encoding    string
-	delimiter   string
-	rows        []ParsedRow
-	summaries   []ParsedSummary
-	cachePath   string
-	rootBatchID int64
-	attemptNo   int
-	expiresAt   time.Time
+	userID    int64
+	source    string
+	fileName  string
+	fileHash  string
+	fileSize  int64
+	encoding  string
+	delimiter string
+	rows      []ParsedRow
+	summaries []ParsedSummary
+	expiresAt time.Time
 }
 
 // ImportService 负责预检、重复检测与后续的原子写入。
@@ -194,18 +194,6 @@ func (s *ImportService) Preview(userID int64, in ImportPreviewInput) (*ImportPre
 
 	preview.TotalRows = len(parsed.Rows)
 	preview.SummaryRows = len(parsed.Summaries)
-
-	// 原始数据落盘，供失败批次 7 天内重试与失败行导出；重试时复用原缓存。
-	var rawForCache []byte
-	if strings.TrimSpace(in.Memo) != "" {
-		rawForCache = []byte(in.Memo)
-	} else {
-		rawForCache = in.Data
-	}
-	cachePath := in.cachePath
-	if cachePath == "" {
-		cachePath = s.saveImportCache(parsed.SourceType, rawForCache)
-	}
 
 	// 一次性取出日期范围内的现有记录，避免逐行查库。
 	existing, err := s.existingRecords(userID, parsed.Rows)
@@ -297,19 +285,16 @@ func (s *ImportService) Preview(userID int64, in ImportPreviewInput) (*ImportPre
 	expiresAt := now.Add(importPreviewTTL)
 	s.mu.Lock()
 	s.previews[token] = &cachedPreview{
-		userID:      userID,
-		source:      parsed.SourceType,
-		fileName:    preview.FileName,
-		fileHash:    preview.FileHash,
-		fileSize:    preview.FileSize,
-		encoding:    parsed.Encoding,
-		delimiter:   parsed.Delimiter,
-		rows:        parsed.Rows,
-		summaries:   parsed.Summaries,
-		cachePath:   cachePath,
-		rootBatchID: in.rootBatchID,
-		attemptNo:   in.attemptNo,
-		expiresAt:   expiresAt,
+		userID:    userID,
+		source:    parsed.SourceType,
+		fileName:  preview.FileName,
+		fileHash:  preview.FileHash,
+		fileSize:  preview.FileSize,
+		encoding:  parsed.Encoding,
+		delimiter: parsed.Delimiter,
+		rows:      parsed.Rows,
+		summaries: parsed.Summaries,
+		expiresAt: expiresAt,
 	}
 	s.mu.Unlock()
 	preview.Token = token
@@ -435,28 +420,23 @@ func diffFields(row *ParsedRow, old *model.HealthRecord) []ImportFieldChange {
 		changes = append(changes, ImportFieldChange{Field: field, Label: label, Old: truncateRunes(oldVal, 40), New: truncateRunes(*newVal, 40)})
 	}
 
-	if old != nil {
-		weight("weight_am", "晨重", row.DTO.WeightAM, old.WeightAM)
-		weight("weight_pm", "睡前体重", row.DTO.WeightPM, old.WeightPM)
-		weight("waist_size", "腰围", row.DTO.WaistSize, old.WaistSize)
-		weight("sleep_hours", "睡眠时长", row.DTO.SleepHours, old.SleepHours)
-		text("sleep_start_time", "就寝", row.DTO.SleepStartTime, valueOrEmpty(old.SleepStartTime), true)
-		text("sleep_end_time", "起床", row.DTO.SleepEndTime, valueOrEmpty(old.SleepEndTime), true)
-		text("journal_text", "日记", row.DTO.JournalText, old.JournalText, true)
-		if row.HasActivityTags && row.ActivityTags != old.ActivityTags {
-			changes = append(changes, ImportFieldChange{Field: "activity_tags", Label: "运动标签", Old: truncateRunes(old.ActivityTags, 40), New: truncateRunes(row.ActivityTags, 40)})
-		}
-	} else {
-		weight("weight_am", "晨重", row.DTO.WeightAM, nil)
-		weight("weight_pm", "睡前体重", row.DTO.WeightPM, nil)
-		weight("waist_size", "腰围", row.DTO.WaistSize, nil)
-		weight("sleep_hours", "睡眠时长", row.DTO.SleepHours, nil)
-		text("sleep_start_time", "就寝", row.DTO.SleepStartTime, "", false)
-		text("sleep_end_time", "起床", row.DTO.SleepEndTime, "", false)
-		text("journal_text", "日记", row.DTO.JournalText, "", false)
-		if row.HasActivityTags {
-			changes = append(changes, ImportFieldChange{Field: "activity_tags", Label: "运动标签", Old: "", New: truncateRunes(row.ActivityTags, 40)})
-		}
+	var base model.HealthRecord
+	hasOld := old != nil
+	if hasOld {
+		base = *old
+	}
+	weight("weight_am", "晨重", row.DTO.WeightAM, base.WeightAM)
+	weight("weight_pm", "睡前体重", row.DTO.WeightPM, base.WeightPM)
+	weight("waist_size", "腰围", row.DTO.WaistSize, base.WaistSize)
+	weight("sleep_hours", "睡眠时长", row.DTO.SleepHours, base.SleepHours)
+	text("sleep_start_time", "就寝", row.DTO.SleepStartTime, valueOrEmpty(base.SleepStartTime), hasOld)
+	text("sleep_end_time", "起床", row.DTO.SleepEndTime, valueOrEmpty(base.SleepEndTime), hasOld)
+	text("journal_text", "日记", row.DTO.JournalText, base.JournalText, hasOld)
+	if row.HasActivityTags && (!hasOld || row.ActivityTags != base.ActivityTags) {
+		changes = append(changes, ImportFieldChange{
+			Field: "activity_tags", Label: "运动标签",
+			Old: truncateRunes(base.ActivityTags, 40), New: truncateRunes(row.ActivityTags, 40),
+		})
 	}
 
 	for _, field := range row.ClearFields {
@@ -551,15 +531,6 @@ type ImportConfirmResult struct {
 	ErrorMessage    string `json:"error_message,omitempty"`
 }
 
-// importBatchDetail 落库的行级明细，供批次历史与失败重试展示。
-type importBatchDetail struct {
-	Issues          []model.ImportRowIssue `json:"issues"`
-	SkippedLines    []int                  `json:"skipped_lines,omitempty"`
-	SummaryRows     int                    `json:"summary_rows"`
-	SummaryInserted int                    `json:"summary_inserted"`
-	SummaryUpdated  int                    `json:"summary_updated"`
-}
-
 // Confirm 按预览结果原子写入：单事务全部成功或 0 行写入。
 // 令牌一次性使用，重复确认会返回过期错误，避免重复写入。
 func (s *ImportService) Confirm(userID int64, in ImportConfirmInput) (*ImportConfirmResult, error) {
@@ -588,25 +559,18 @@ func (s *ImportService) Confirm(userID int64, in ImportConfirmInput) (*ImportCon
 	rows := cached.rows
 	summaries := cached.summaries
 	errorRows, warnings, errorsTotal := 0, 0, 0
-	issues := make([]model.ImportRowIssue, 0)
-	skippedLines := make([]int, 0)
 	for i := range rows {
 		warnings += len(rows[i].Warnings)
-		issues = append(issues, rows[i].Warnings...)
 		if len(rows[i].Errors) > 0 {
 			errorRows++
 			errorsTotal += len(rows[i].Errors)
-			issues = append(issues, rows[i].Errors...)
-			skippedLines = append(skippedLines, rows[i].Line)
 		}
 	}
 	for i := range summaries {
 		warnings += len(summaries[i].Warnings)
-		issues = append(issues, summaries[i].Warnings...)
 		if len(summaries[i].Errors) > 0 {
 			errorRows++
 			errorsTotal += len(summaries[i].Errors)
-			issues = append(issues, summaries[i].Errors...)
 		}
 	}
 
@@ -652,15 +616,6 @@ func (s *ImportService) Confirm(userID int64, in ImportConfirmInput) (*ImportCon
 		return nil, ErrImportNoValidRows
 	}
 
-	detailJSON := "{}"
-	if b, err := json.Marshal(importBatchDetail{
-		Issues:       capIssues(issues),
-		SkippedLines: skippedLines,
-		SummaryRows:  len(summaries),
-	}); err == nil {
-		detailJSON = string(b)
-	}
-
 	batch := &model.ImportBatch{
 		UserID:       userID,
 		SourceType:   cached.source,
@@ -672,20 +627,6 @@ func (s *ImportService) Confirm(userID int64, in ImportConfirmInput) (*ImportCon
 		Errors:       errorsTotal,
 		ConflictMode: mode,
 		SkipErrors:   in.SkipErrors,
-		Status:       model.ImportStatusPending,
-		DetailJSON:   detailJSON,
-		CachePath:    cached.cachePath,
-		AttemptNo:    cached.attemptNo,
-	}
-	if batch.AttemptNo <= 0 {
-		batch.AttemptNo = 1
-	}
-	if cached.rootBatchID > 0 {
-		rootID := cached.rootBatchID
-		batch.RootBatchID = &rootID
-	}
-	if err := s.importRepo.Create(batch); err != nil {
-		return nil, err
 	}
 
 	counts, err := s.recordRepo.ImportUpsertBatch(userID, upserts, summaryUpserts, mode)
@@ -694,8 +635,8 @@ func (s *ImportService) Confirm(userID int64, in ImportConfirmInput) (*ImportCon
 		batch.Status = model.ImportStatusFailed
 		batch.Skipped = errorRows
 		batch.ErrorMessage = "写入失败（已回滚，未写入任何数据）: " + err.Error()
-		if updateErr := s.importRepo.UpdateResult(batch); updateErr != nil {
-			slog.Error("记录导入失败批次时出错", "batch_id", batch.ID, "err", updateErr)
+		if recordErr := s.importRepo.Record(batch); recordErr != nil {
+			slog.Error("记录导入失败批次时出错", "err", recordErr)
 		}
 		return &ImportConfirmResult{
 			BatchID:      batch.ID,
@@ -719,22 +660,8 @@ func (s *ImportService) Confirm(userID int64, in ImportConfirmInput) (*ImportCon
 	batch.Inserted = counts.Inserted
 	batch.Updated = counts.Updated
 	batch.Skipped = errorRows
-	batch.DetailJSON = "{}"
-	if b, err := json.Marshal(importBatchDetail{
-		Issues:          capIssues(issues),
-		SkippedLines:    skippedLines,
-		SummaryRows:     len(summaries),
-		SummaryInserted: counts.SummaryInserted,
-		SummaryUpdated:  counts.SummaryUpdated,
-	}); err == nil {
-		batch.DetailJSON = string(b)
-	}
-	if err := s.importRepo.UpdateResult(batch); err != nil {
+	if err := s.importRepo.Record(batch); err != nil {
 		return nil, err
-	}
-	// 全部写入成功时原文件已无用途；部分写入仍需保留，供导出跳过行补导。
-	if errorRows == 0 {
-		s.removeImportCache(cached.cachePath)
 	}
 	// 写入成功后作废令牌，避免重复确认造成重复批次。
 	s.mu.Lock()
@@ -772,12 +699,4 @@ func (s *ImportService) sleepThresholds() (string, string) {
 		yellow = cfg.Sleep.YellowBefore
 	}
 	return green, yellow
-}
-
-// capIssues 截断行级明细，避免单条批次记录过大。
-func capIssues(issues []model.ImportRowIssue) []model.ImportRowIssue {
-	if len(issues) > importMaxIssues {
-		return issues[:importMaxIssues]
-	}
-	return issues
 }

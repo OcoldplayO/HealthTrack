@@ -143,3 +143,24 @@ func TestParseCSVNormalizesActivityTags(t *testing.T) {
 		}
 	}
 }
+
+func TestImportTemplateCSV(t *testing.T) {
+	data := ImportTemplateCSV()
+	if !strings.HasPrefix(string(data), "\ufeff") {
+		t.Fatal("模板应带 UTF-8 BOM")
+	}
+	if !strings.Contains(string(data), "记录日期,晨起空腹体重(kg)") {
+		t.Fatalf("模板表头不符: %s", data)
+	}
+
+	// 模板本身应能被解析且没有错误。
+	parsed := ParseCSV(data)
+	if parsed.Fatal != "" || len(parsed.Rows) != 2 {
+		t.Fatalf("模板应可直接解析: %+v", parsed)
+	}
+	for _, row := range parsed.Rows {
+		if len(row.Errors) > 0 {
+			t.Fatalf("模板示例行不应有错误: %+v", row.Errors)
+		}
+	}
+}

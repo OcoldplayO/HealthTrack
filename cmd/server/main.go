@@ -82,13 +82,6 @@ func main() {
 	insightRepo := repository.NewInsightRepository(dbMgr.DB)
 	eveningRepo := repository.NewEveningRepository(dbMgr.DB)
 	importRepo := repository.NewImportRepository(dbMgr.DB)
-
-	// 上次进程退出时仍处于 pending 的批次，其事务已被 SQLite 回滚，统一标记为中断。
-	if n, err := importRepo.MarkPendingInterrupted(1); err != nil {
-		slog.Warn("标记中断的导入批次失败", "err", err)
-	} else if n > 0 {
-		slog.Info("已将中断的导入批次标记为 interrupted", "count", n)
-	}
 	recordService := service.NewRecordService(recordRepo, runtimeConfigs)
 	insightService := service.NewInsightService(recordRepo)
 	eveningService := service.NewEveningService(eveningRepo, runtimeConfigs)
@@ -135,15 +128,6 @@ func main() {
 	mux.HandleFunc("POST /api/v1/import/preview", importHandler.Preview)
 	mux.HandleFunc("POST /api/v1/import/confirm", importHandler.Confirm)
 	mux.HandleFunc("GET /api/v1/import/template", importHandler.Template)
-	mux.HandleFunc("GET /api/v1/import/batches", importHandler.Batches)
-	mux.HandleFunc("GET /api/v1/import/batches/{id}", importHandler.BatchDetail)
-	mux.HandleFunc("POST /api/v1/import/batches/{id}/retry", importHandler.Retry)
-	mux.HandleFunc("GET /api/v1/import/batches/{id}/failed-rows", importHandler.FailedRows)
-
-	// 启动时清理超过 7 天或超出配额的失败原文件缓存。
-	if removed := importService.CleanupImportCache(); removed > 0 {
-		slog.Info("已清理过期导入缓存", "removed", removed)
-	}
 	mux.HandleFunc("/healthz", recordHandler.Healthz)
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {

@@ -22,12 +22,68 @@ const healthRecordSelectColumns = `id, user_id, record_date, weight_am, weight_p
 	morning_light, steps, lunch_json,
 	created_at, updated_at`
 
+const healthRecordInsertSQL = `
+	INSERT INTO health_records (
+		user_id, record_date, weight_am, weight_pm, waist_size,
+		sleep_start_time, sleep_end_time, sleep_hours, sleep_tag,
+		journal_text, activity_tags,
+		sleep_bed_time, sleep_wake_time, exercise_json, cold_shower_json, concerta_json,
+		morning_light, steps, lunch_json,
+		updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+`
+
+const healthRecordUpdateSQL = `
+	UPDATE health_records SET
+		weight_am = ?, weight_pm = ?, waist_size = ?,
+		sleep_start_time = ?, sleep_end_time = ?, sleep_hours = ?, sleep_tag = ?,
+		journal_text = ?, activity_tags = ?,
+		sleep_bed_time = ?, sleep_wake_time = ?, exercise_json = ?, cold_shower_json = ?, concerta_json = ?,
+		morning_light = ?, steps = ?, lunch_json = ?,
+		updated_at = CURRENT_TIMESTAMP
+	WHERE user_id = ? AND record_date = ?
+`
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
 type recordQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func unmarshalExt[T any](ns sql.NullString) *T {
+	if !ns.Valid || ns.String == "" || ns.String == "{}" {
+		return nil
+	}
+	var out T
+	if err := json.Unmarshal([]byte(ns.String), &out); err != nil {
+		return nil
+	}
+	return &out
+}
+
+func coalescePtr[T any](newVal, oldVal *T) *T {
+	if newVal != nil {
+		return newVal
+	}
+	return oldVal
+}
+
+func marshalExt[T any](newVal, oldVal *T) string {
+	target := newVal
+	if target == nil {
+		target = oldVal
+	}
+	if target == nil {
+		return "{}"
+	}
+	b, err := json.Marshal(target)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
 }
 
 func scanHealthRecord(s rowScanner) (*model.HealthRecord, error) {
@@ -58,10 +114,16 @@ func scanHealthRecord(s rowScanner) (*model.HealthRecord, error) {
 		rec.ActivityTags = activityTags.String
 	}
 
-	// 映射就寝与起床时间
+	// 映射就寝与起床时间（空字符串视作未填写，回落到兼容列）
+	if rec.SleepStartTime != nil && *rec.SleepStartTime == "" {
+		rec.SleepStartTime = nil
+	}
 	if rec.SleepStartTime == nil && sleepBedTime.Valid && sleepBedTime.String != "" {
 		val := sleepBedTime.String
 		rec.SleepStartTime = &val
+	}
+	if rec.SleepEndTime != nil && *rec.SleepEndTime == "" {
+		rec.SleepEndTime = nil
 	}
 	if rec.SleepEndTime == nil && sleepWakeTime.Valid && sleepWakeTime.String != "" {
 		val := sleepWakeTime.String
@@ -69,24 +131,9 @@ func scanHealthRecord(s rowScanner) (*model.HealthRecord, error) {
 	}
 
 	// 解析生物黑客 JSON
-	if exerciseJSON.Valid && exerciseJSON.String != "" && exerciseJSON.String != "{}" {
-		var ex model.ExerciseDetail
-		if err := json.Unmarshal([]byte(exerciseJSON.String), &ex); err == nil {
-			rec.Exercise = &ex
-		}
-	}
-	if coldShowerJSON.Valid && coldShowerJSON.String != "" && coldShowerJSON.String != "{}" {
-		var cs model.ColdShowerDetail
-		if err := json.Unmarshal([]byte(coldShowerJSON.String), &cs); err == nil {
-			rec.ColdShower = &cs
-		}
-	}
-	if concertaJSON.Valid && concertaJSON.String != "" && concertaJSON.String != "{}" {
-		var con model.ConcertaDetail
-		if err := json.Unmarshal([]byte(concertaJSON.String), &con); err == nil {
-			rec.Concerta = &con
-		}
-	}
+	rec.Exercise = unmarshalExt[model.ExerciseDetail](exerciseJSON)
+	rec.ColdShower = unmarshalExt[model.ColdShowerDetail](coldShowerJSON)
+	rec.Concerta = unmarshalExt[model.ConcertaDetail](concertaJSON)
 	if morningLight.Valid {
 		v := morningLight.Int64 != 0
 		rec.MorningLight = &v
@@ -95,12 +142,7 @@ func scanHealthRecord(s rowScanner) (*model.HealthRecord, error) {
 		v := int(steps.Int64)
 		rec.Steps = &v
 	}
-	if lunchJSON.Valid && lunchJSON.String != "" && lunchJSON.String != "{}" {
-		var lunch model.LunchDetail
-		if err := json.Unmarshal([]byte(lunchJSON.String), &lunch); err == nil {
-			rec.Lunch = &lunch
-		}
-	}
+	rec.Lunch = unmarshalExt[model.LunchDetail](lunchJSON)
 
 	rec.CreatedAt = parseSQLiteTime(createdAt)
 	rec.UpdatedAt = parseSQLiteTime(updatedAt)
@@ -131,14 +173,6 @@ func (r *RecordRepository) GetByDate(userID int64, dateStr string) (*model.Healt
 	return getByDateWith(r.db, userID, dateStr)
 }
 
-func marshalJSONOrDefault(v any, fallback string) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return fallback
-	}
-	return string(b)
-}
-
 // SaveOrMerge 保存或增量合并单日记录 (单事务 UPSERT)
 func (r *RecordRepository) SaveOrMerge(userID int64, dto *model.SaveRecordDTO, sleepTag string, activityTags string) (*model.HealthRecord, error) {
 	tx, err := r.db.Begin()
@@ -152,95 +186,26 @@ func (r *RecordRepository) SaveOrMerge(userID int64, dto *model.SaveRecordDTO, s
 		return nil, err
 	}
 
-	// 序列化扩展 JSON
-	exerciseJSONStr := "{}"
 	if dto.Exercise != nil {
 		// 落库前把多选类型规范化为 Types 并把兼容字段 Type 同步为首个类型
 		dto.Exercise.SyncLegacyType()
-		exerciseJSONStr = marshalJSONOrDefault(dto.Exercise, "{}")
-	}
-
-	coldShowerJSONStr := "{}"
-	if dto.ColdShower != nil {
-		coldShowerJSONStr = marshalJSONOrDefault(dto.ColdShower, "{}")
-	}
-
-	concertaJSONStr := "{}"
-	if dto.Concerta != nil {
-		concertaJSONStr = marshalJSONOrDefault(dto.Concerta, "{}")
-	}
-
-	lunchJSONStr := "{}"
-	if dto.Lunch != nil {
-		lunchJSONStr = marshalJSONOrDefault(dto.Lunch, "{}")
-	}
-
-	bedTimeStr := ""
-	if dto.SleepStartTime != nil {
-		bedTimeStr = *dto.SleepStartTime
-	}
-	wakeTimeStr := ""
-	if dto.SleepEndTime != nil {
-		wakeTimeStr = *dto.SleepEndTime
 	}
 
 	if existing == nil {
-		// 插入新记录
-		insertSQL := `
-		INSERT INTO health_records (
-			user_id, record_date, weight_am, weight_pm, waist_size,
-			sleep_start_time, sleep_end_time, sleep_hours, sleep_tag,
-			journal_text, activity_tags,
-			sleep_bed_time, sleep_wake_time, exercise_json, cold_shower_json, concerta_json,
-			morning_light, steps, lunch_json,
-			updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-		`
-		var journal string
-		if dto.JournalText != nil {
-			journal = *dto.JournalText
-		}
-
-		if _, err := tx.Exec(insertSQL,
+		if _, err := tx.Exec(healthRecordInsertSQL,
 			userID, dto.RecordDate, dto.WeightAM, dto.WeightPM, dto.WaistSize,
 			dto.SleepStartTime, dto.SleepEndTime, dto.SleepHours, sleepTag,
-			journal, activityTags,
-			bedTimeStr, wakeTimeStr, exerciseJSONStr, coldShowerJSONStr, concertaJSONStr,
-			dto.MorningLight, dto.Steps, lunchJSONStr,
+			stringValue(dto.JournalText), activityTags,
+			stringValue(dto.SleepStartTime), stringValue(dto.SleepEndTime),
+			marshalExt(dto.Exercise, nil), marshalExt(dto.ColdShower, nil), marshalExt(dto.Concerta, nil),
+			dto.MorningLight, dto.Steps, marshalExt(dto.Lunch, nil),
 		); err != nil {
 			return nil, fmt.Errorf("新增记录失败: %w", err)
 		}
 	} else {
 		// 增量合并更新 (非空字段覆盖，空字段保留旧值)
-		weightAM := existing.WeightAM
-		if dto.WeightAM != nil {
-			weightAM = dto.WeightAM
-		}
-
-		weightPM := existing.WeightPM
-		if dto.WeightPM != nil {
-			weightPM = dto.WeightPM
-		}
-
-		waistSize := existing.WaistSize
-		if dto.WaistSize != nil {
-			waistSize = dto.WaistSize
-		}
-
-		sleepStart := existing.SleepStartTime
-		if dto.SleepStartTime != nil {
-			sleepStart = dto.SleepStartTime
-		}
-
-		sleepEnd := existing.SleepEndTime
-		if dto.SleepEndTime != nil {
-			sleepEnd = dto.SleepEndTime
-		}
-
-		sleepHours := existing.SleepHours
-		if dto.SleepHours != nil {
-			sleepHours = dto.SleepHours
-		}
+		sleepStart := coalescePtr(dto.SleepStartTime, existing.SleepStartTime)
+		sleepEnd := coalescePtr(dto.SleepEndTime, existing.SleepEndTime)
 
 		tag := existing.SleepTag
 		if dto.SleepStartTime != nil {
@@ -257,46 +222,19 @@ func (r *RecordRepository) SaveOrMerge(userID int64, dto *model.SaveRecordDTO, s
 			actTags = activityTags
 		}
 
-		if dto.SleepStartTime != nil {
-			bedTimeStr = *dto.SleepStartTime
-		} else if existing.SleepStartTime != nil {
-			bedTimeStr = *existing.SleepStartTime
-		}
-
-		if dto.SleepEndTime != nil {
-			wakeTimeStr = *dto.SleepEndTime
-		} else if existing.SleepEndTime != nil {
-			wakeTimeStr = *existing.SleepEndTime
-		}
-
-		if dto.Exercise == nil && existing.Exercise != nil {
-			exerciseJSONStr = marshalJSONOrDefault(existing.Exercise, "{}")
-		}
-		if dto.ColdShower == nil && existing.ColdShower != nil {
-			coldShowerJSONStr = marshalJSONOrDefault(existing.ColdShower, "{}")
-		}
-		if dto.Concerta == nil && existing.Concerta != nil {
-			concertaJSONStr = marshalJSONOrDefault(existing.Concerta, "{}")
-		}
-
-		updateSQL := `
-		UPDATE health_records SET
-			weight_am = ?, weight_pm = ?, waist_size = ?,
-			sleep_start_time = ?, sleep_end_time = ?, sleep_hours = ?, sleep_tag = ?,
-			journal_text = ?, activity_tags = ?,
-			sleep_bed_time = ?, sleep_wake_time = ?, exercise_json = ?, cold_shower_json = ?, concerta_json = ?,
-			morning_light = ?, steps = ?, lunch_json = ?,
-			updated_at = CURRENT_TIMESTAMP
-		WHERE user_id = ? AND record_date = ?
-		`
 		// 晨光 / 步数 / 午餐以本次提交的整份表单为准：nil 即写 NULL（当天未记录 / 断点），
 		// 这样「留空」才能真正清除历史值，不会被 merge 逻辑保留。
-		if _, err := tx.Exec(updateSQL,
-			weightAM, weightPM, waistSize,
-			sleepStart, sleepEnd, sleepHours, tag,
+		if _, err := tx.Exec(healthRecordUpdateSQL,
+			coalescePtr(dto.WeightAM, existing.WeightAM),
+			coalescePtr(dto.WeightPM, existing.WeightPM),
+			coalescePtr(dto.WaistSize, existing.WaistSize),
+			sleepStart, sleepEnd, coalescePtr(dto.SleepHours, existing.SleepHours), tag,
 			journal, actTags,
-			bedTimeStr, wakeTimeStr, exerciseJSONStr, coldShowerJSONStr, concertaJSONStr,
-			dto.MorningLight, dto.Steps, lunchJSONStr,
+			stringValue(sleepStart), stringValue(sleepEnd),
+			marshalExt(dto.Exercise, existing.Exercise),
+			marshalExt(dto.ColdShower, existing.ColdShower),
+			marshalExt(dto.Concerta, existing.Concerta),
+			dto.MorningLight, dto.Steps, marshalExt(dto.Lunch, nil),
 			userID, dto.RecordDate,
 		); err != nil {
 			return nil, fmt.Errorf("更新记录失败: %w", err)
@@ -313,15 +251,14 @@ func (r *RecordRepository) SaveOrMerge(userID int64, dto *model.SaveRecordDTO, s
 	return saved, nil
 }
 
-// GetRange 查询指定日期区间内的所有记录 (升序排列便于图表绘制)
-func (r *RecordRepository) GetRange(userID int64, startDate, endDate string) ([]*model.HealthRecord, error) {
+func getRangeWith(q recordQuerier, userID int64, startDate, endDate string) ([]*model.HealthRecord, error) {
 	query := fmt.Sprintf(`
 	SELECT %s
 	FROM health_records
 	WHERE user_id = ? AND record_date >= ? AND record_date <= ?
 	ORDER BY record_date ASC
 	`, healthRecordSelectColumns)
-	rows, err := r.db.Query(query, userID, startDate, endDate)
+	rows, err := q.Query(query, userID, startDate, endDate)
 	if err != nil {
 		return nil, fmt.Errorf("查询历史记录失败: %w", err)
 	}
@@ -340,6 +277,11 @@ func (r *RecordRepository) GetRange(userID int64, startDate, endDate string) ([]
 	}
 
 	return records, nil
+}
+
+// GetRange 查询指定日期区间内的所有记录 (升序排列便于图表绘制)
+func (r *RecordRepository) GetRange(userID int64, startDate, endDate string) ([]*model.HealthRecord, error) {
+	return getRangeWith(r.db, userID, startDate, endDate)
 }
 
 // GetAll 导出全量数据
@@ -372,26 +314,6 @@ type ImportWriteCounts struct {
 	Updated         int
 	SummaryInserted int
 	SummaryUpdated  int
-}
-
-// importExisting 事务内读取的既有记录，只取导入涉及的字段。
-type importExisting struct {
-	recordDate     string
-	weightAM       *float64
-	weightPM       *float64
-	waistSize      *float64
-	sleepStart     *string
-	sleepEnd       *string
-	sleepHours     *float64
-	sleepTag       string
-	journalText    string
-	activityTags   string
-	exerciseJSON   string
-	coldShowerJSON string
-	concertaJSON   string
-	morningLight   *bool
-	steps          *int
-	lunchJSON      string
 }
 
 // importExistingSummary 事务内读取的既有睡前小结。
@@ -473,61 +395,17 @@ func (r *RecordRepository) ImportUpsertBatch(userID int64, rows []ImportUpsertRo
 }
 
 // importExistingRecords 事务内取出日期区间内的既有记录，按日期建索引。
-func importExistingRecords(tx *sql.Tx, userID int64, minDate, maxDate string) (map[string]*importExisting, error) {
+func importExistingRecords(tx *sql.Tx, userID int64, minDate, maxDate string) (map[string]*model.HealthRecord, error) {
+	result := make(map[string]*model.HealthRecord)
 	if minDate == "" {
-		return map[string]*importExisting{}, nil
+		return result, nil
 	}
-	query := `
-	SELECT record_date, weight_am, weight_pm, waist_size,
-	       COALESCE(NULLIF(sleep_start_time, ''), NULLIF(sleep_bed_time, '')),
-	       COALESCE(NULLIF(sleep_end_time, ''), NULLIF(sleep_wake_time, '')),
-	       sleep_hours, COALESCE(sleep_tag, ''),
-	       COALESCE(journal_text, ''), COALESCE(activity_tags, ''),
-	       COALESCE(exercise_json, '{}'), COALESCE(cold_shower_json, '{}'), COALESCE(concerta_json, '{}'),
-	       morning_light, steps, COALESCE(lunch_json, '{}')
-	FROM health_records
-	WHERE user_id = ? AND record_date >= ? AND record_date <= ?
-	`
-	rows, err := tx.Query(query, userID, minDate, maxDate)
+	records, err := getRangeWith(tx, userID, minDate, maxDate)
 	if err != nil {
 		return nil, fmt.Errorf("读取导入目标记录失败: %w", err)
 	}
-	defer rows.Close()
-
-	result := make(map[string]*importExisting)
-	for rows.Next() {
-		rec := &importExisting{}
-		var start, end sql.NullString
-		var morningLight, steps sql.NullInt64
-		if err := rows.Scan(
-			&rec.recordDate, &rec.weightAM, &rec.weightPM, &rec.waistSize,
-			&start, &end, &rec.sleepHours, &rec.sleepTag,
-			&rec.journalText, &rec.activityTags,
-			&rec.exerciseJSON, &rec.coldShowerJSON, &rec.concertaJSON,
-			&morningLight, &steps, &rec.lunchJSON,
-		); err != nil {
-			return nil, fmt.Errorf("扫描导入目标记录失败: %w", err)
-		}
-		if start.Valid {
-			v := start.String
-			rec.sleepStart = &v
-		}
-		if end.Valid {
-			v := end.String
-			rec.sleepEnd = &v
-		}
-		if morningLight.Valid {
-			v := morningLight.Int64 != 0
-			rec.morningLight = &v
-		}
-		if steps.Valid {
-			v := int(steps.Int64)
-			rec.steps = &v
-		}
-		result[rec.recordDate] = rec
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历导入目标记录失败: %w", err)
+	for _, rec := range records {
+		result[rec.RecordDate] = rec
 	}
 	return result, nil
 }
@@ -622,17 +500,6 @@ func hasDoneItems(done [3]string) bool {
 	return done[0] != "" || done[1] != "" || done[2] != ""
 }
 
-const importInsertSQL = `
-INSERT INTO health_records (
-	user_id, record_date, weight_am, weight_pm, waist_size,
-	sleep_start_time, sleep_end_time, sleep_hours, sleep_tag,
-	journal_text, activity_tags,
-	sleep_bed_time, sleep_wake_time, exercise_json, cold_shower_json, concerta_json,
-	morning_light, steps, lunch_json,
-	updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-`
-
 // importInsertRecord 新增一行；结构化扩展字段仅在备份携带时写入。
 func importInsertRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow) error {
 	tag := row.SleepTag
@@ -643,15 +510,18 @@ func importInsertRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow) error {
 	if row.HasActivityTags {
 		activityTags = row.ActivityTags
 	}
-	_, err := tx.Exec(importInsertSQL,
+	if row.DTO.Exercise != nil {
+		row.DTO.Exercise.SyncLegacyType()
+	}
+	_, err := tx.Exec(healthRecordInsertSQL,
 		userID, row.Date, row.DTO.WeightAM, row.DTO.WeightPM, row.DTO.WaistSize,
 		row.DTO.SleepStartTime, row.DTO.SleepEndTime, row.DTO.SleepHours, tag,
 		stringValue(row.DTO.JournalText), activityTags,
 		stringValue(row.DTO.SleepStartTime), stringValue(row.DTO.SleepEndTime),
-		marshalImportExt(row.DTO.Exercise, "{}"),
-		marshalImportExt(row.DTO.ColdShower, "{}"),
-		marshalImportExt(row.DTO.Concerta, "{}"),
-		row.DTO.MorningLight, row.DTO.Steps, marshalImportExt(row.DTO.Lunch, "{}"),
+		marshalExt(row.DTO.Exercise, nil),
+		marshalExt(row.DTO.ColdShower, nil),
+		marshalExt(row.DTO.Concerta, nil),
+		row.DTO.MorningLight, row.DTO.Steps, marshalExt(row.DTO.Lunch, nil),
 	)
 	if err != nil {
 		return fmt.Errorf("导入新增 %s 失败: %w", row.Date, err)
@@ -659,34 +529,22 @@ func importInsertRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow) error {
 	return nil
 }
 
-const importUpdateSQL = `
-UPDATE health_records SET
-	weight_am = ?, weight_pm = ?, waist_size = ?,
-	sleep_start_time = ?, sleep_end_time = ?, sleep_hours = ?, sleep_tag = ?,
-	journal_text = ?, activity_tags = ?,
-	sleep_bed_time = ?, sleep_wake_time = ?,
-	exercise_json = ?, cold_shower_json = ?, concerta_json = ?,
-	morning_light = ?, steps = ?, lunch_json = ?,
-	updated_at = CURRENT_TIMESTAMP
-WHERE user_id = ? AND record_date = ?
-`
-
 // importUpdateRecord 按冲突模式合并既有行。
-func importUpdateRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow, old *importExisting, mode string) error {
+func importUpdateRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow, old *model.HealthRecord, mode string) error {
 	cleared := make(map[string]bool, len(row.ClearFields))
 	for _, field := range row.ClearFields {
 		cleared[field] = true
 	}
 
-	weightAM := resolveImportFloat(mode, row.DTO.WeightAM, old.weightAM, cleared["weight_am"])
-	weightPM := resolveImportFloat(mode, row.DTO.WeightPM, old.weightPM, cleared["weight_pm"])
-	waistSize := resolveImportFloat(mode, row.DTO.WaistSize, old.waistSize, cleared["waist_size"])
-	sleepHours := resolveImportFloat(mode, row.DTO.SleepHours, old.sleepHours, cleared["sleep_hours"])
-	sleepStart := resolveImportString(mode, row.DTO.SleepStartTime, old.sleepStart, cleared["sleep_start_time"])
-	sleepEnd := resolveImportString(mode, row.DTO.SleepEndTime, old.sleepEnd, cleared["sleep_end_time"])
-	journal := resolveImportString(mode, row.DTO.JournalText, stringPtr(old.journalText, old.journalText != ""), cleared["journal_text"])
+	weightAM := resolveImportField(mode, row.DTO.WeightAM, old.WeightAM, cleared["weight_am"])
+	weightPM := resolveImportField(mode, row.DTO.WeightPM, old.WeightPM, cleared["weight_pm"])
+	waistSize := resolveImportField(mode, row.DTO.WaistSize, old.WaistSize, cleared["waist_size"])
+	sleepHours := resolveImportField(mode, row.DTO.SleepHours, old.SleepHours, cleared["sleep_hours"])
+	sleepStart := resolveImportField(mode, row.DTO.SleepStartTime, old.SleepStartTime, cleared["sleep_start_time"])
+	sleepEnd := resolveImportField(mode, row.DTO.SleepEndTime, old.SleepEndTime, cleared["sleep_end_time"])
+	journal := resolveImportField(mode, row.DTO.JournalText, stringPtr(old.JournalText, old.JournalText != ""), cleared["journal_text"])
 
-	activityTags := old.activityTags
+	activityTags := old.ActivityTags
 	if cleared["activity_tags"] {
 		activityTags = ""
 	} else if row.HasActivityTags {
@@ -695,17 +553,21 @@ func importUpdateRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow, old *imp
 		activityTags = ""
 	}
 
-	_, err := tx.Exec(importUpdateSQL,
+	if row.DTO.Exercise != nil {
+		row.DTO.Exercise.SyncLegacyType()
+	}
+
+	_, err := tx.Exec(healthRecordUpdateSQL,
 		weightAM, weightPM, waistSize,
 		sleepStart, sleepEnd, sleepHours, resolveImportSleepTag(mode, row, old, cleared),
 		stringValue(journal), activityTags,
 		stringValue(sleepStart), stringValue(sleepEnd),
-		marshalImportExt(row.DTO.Exercise, old.exerciseJSON),
-		marshalImportExt(row.DTO.ColdShower, old.coldShowerJSON),
-		marshalImportExt(row.DTO.Concerta, old.concertaJSON),
-		resolveImportBool(mode, row.DTO.MorningLight, old.morningLight),
-		resolveImportInt(mode, row.DTO.Steps, old.steps),
-		marshalImportExt(row.DTO.Lunch, old.lunchJSON),
+		marshalExt(row.DTO.Exercise, old.Exercise),
+		marshalExt(row.DTO.ColdShower, old.ColdShower),
+		marshalExt(row.DTO.Concerta, old.Concerta),
+		resolveImportField(mode, row.DTO.MorningLight, old.MorningLight, false),
+		resolveImportField(mode, row.DTO.Steps, old.Steps, false),
+		marshalExt(row.DTO.Lunch, old.Lunch),
 		userID, row.Date,
 	)
 	if err != nil {
@@ -714,61 +576,11 @@ func importUpdateRecord(tx *sql.Tx, userID int64, row *ImportUpsertRow, old *imp
 	return nil
 }
 
-// marshalImportExt 序列化结构化扩展字段；导入数据未携带时沿用旧值，避免误清空。
-func marshalImportExt(v any, fallback string) string {
-	if v == nil {
-		if fallback == "" {
-			return "{}"
-		}
-		return fallback
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return fallback
-	}
-	return string(b)
-}
-
-// resolveImportFloat 计算数值字段的最终值：显式清空优先；缺失字段 merge 保留旧值、overwrite 清空。
-func resolveImportFloat(mode string, newVal, oldVal *float64, cleared bool) *float64 {
+// resolveImportField 计算字段的最终值：显式清空优先；缺失字段 merge 保留旧值、overwrite 清空。
+func resolveImportField[T any](mode string, newVal, oldVal *T, cleared bool) *T {
 	if cleared {
 		return nil
 	}
-	if newVal != nil {
-		return newVal
-	}
-	if mode == model.ImportConflictOverwrite {
-		return nil
-	}
-	return oldVal
-}
-
-func resolveImportString(mode string, newVal, oldVal *string, cleared bool) *string {
-	if cleared {
-		return nil
-	}
-	if newVal != nil {
-		return newVal
-	}
-	if mode == model.ImportConflictOverwrite {
-		return nil
-	}
-	return oldVal
-}
-
-// resolveImportBool 晨光等布尔字段：导入未携带时 merge 保留旧值、overwrite 清空。
-func resolveImportBool(mode string, newVal, oldVal *bool) *bool {
-	if newVal != nil {
-		return newVal
-	}
-	if mode == model.ImportConflictOverwrite {
-		return nil
-	}
-	return oldVal
-}
-
-// resolveImportInt 步数等数值字段：导入未携带时 merge 保留旧值、overwrite 清空。
-func resolveImportInt(mode string, newVal, oldVal *int) *int {
 	if newVal != nil {
 		return newVal
 	}
@@ -779,15 +591,15 @@ func resolveImportInt(mode string, newVal, oldVal *int) *int {
 }
 
 // resolveImportSleepTag 就寝时间变化时按阈值重算；清空或覆盖缺失时回落到 GREEN。
-func resolveImportSleepTag(mode string, row *ImportUpsertRow, old *importExisting, cleared map[string]bool) string {
+func resolveImportSleepTag(mode string, row *ImportUpsertRow, old *model.HealthRecord, cleared map[string]bool) string {
 	if row.DTO.SleepStartTime != nil && row.SleepTag != "" {
 		return row.SleepTag
 	}
 	if cleared["sleep_start_time"] || mode == model.ImportConflictOverwrite {
 		return "GREEN"
 	}
-	if old.sleepTag != "" {
-		return old.sleepTag
+	if old.SleepTag != "" {
+		return old.SleepTag
 	}
 	return "GREEN"
 }
